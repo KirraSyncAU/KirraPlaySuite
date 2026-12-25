@@ -145,7 +145,25 @@ function setArea(area) {
 document.querySelectorAll('[data-area]').forEach(function (btn) {
   btn.addEventListener('click', function () { setArea(btn.getAttribute('data-area')); });
 });
-$('brandLink').addEventListener('click', function (e) { e.preventDefault(); if (state.user) setArea('play'); });
+$('brandLink').addEventListener('click', function (e) { e.preventDefault(); if (state.user) setArea(defaultArea()); });
+/* Standalone modes: server reports mode/areas/default_area in status.
+   Single-app installs open on their app and hide the other apps' nav
+   (Help always stays). Suite mode shows everything. */
+function defaultArea() {
+  return (state.status && state.status.default_area) || 'play';
+}
+function applyMode() {
+  var areas = (state.status && state.status.areas) || ['play', 'media', 'cast'];
+  document.querySelectorAll('[data-area]').forEach(function (btn) {
+    var a = btn.getAttribute('data-area');
+    btn.hidden = a !== 'help' && areas.indexOf(a) === -1;
+  });
+  if (state.status && state.status.app) {
+    document.title = state.status.app;
+    var brand = $('brandName');
+    if (brand) brand.textContent = state.status.app;
+  }
+}
 function openSideNav() {
   $('sideNav').hidden = false;
   $('navBackdrop').hidden = false;
@@ -190,7 +208,8 @@ function enterApp() {
   $('logoutBtn').hidden = false;
   showOnly('appView');
   updateHelpStatus();
-  setArea('play');
+  applyMode();
+  setArea(defaultArea());
 }
 function updateHelpStatus() {
   var s = state.status || {};
@@ -204,6 +223,7 @@ function boot() {
     state.status = status;
     state.user = status.user || null;
     updateHelpStatus();
+    applyMode();
     if (!state.user) { showLogin(); }
     else { enterApp(); }
   }).catch(function (err) {

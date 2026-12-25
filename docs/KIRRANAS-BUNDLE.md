@@ -29,8 +29,8 @@ else.
 | Name | KirraPlay Suite |
 | Tagline | Your music, played anywhere in the house — player, library and casting in one bundle. |
 | Category | Media |
-| Version | 0.1.0 |
-| Port | 8771 |
+| Version | 0.5.0 |
+| Port | 8772 (HTTPS 8482 via KirraNAS proxy) |
 | Health endpoint | `GET /api/status` |
 | Installed by default | No — user chooses it |
 | Install choices | Native or Docker (user picks, plain words — see below) |
@@ -67,7 +67,8 @@ At install time the user is offered both, explained without jargon:
 - **Docker:** "Installed in a container. Also set up to find speakers —
   it shares this machine's network so speakers can be discovered."
 
-Either way the result is the same three apps on port 8771. Docker uses
+Either way the result is the same three apps on port 8772, with HTTPS
+on 8482 through the KirraNAS proxy (standalone installs default to 8771). Docker uses
 host networking specifically so speaker discovery announcements are heard
 and speakers can reach the stream address; the bundle manifest records
 this so KirraNAS does not silently fall back to ordinary port mapping,
@@ -96,7 +97,7 @@ happening.
 
 ## Networking, port and health
 
-- **Port:** 8771 (one port for all three apps).
+- **Port:** 8772 on KirraNAS (one port for all three apps), HTTPS 8482.
 - **Health:** `GET /api/status` — KirraNAS polls this for status icons and
   to confirm install/start success.
 - **IP/host auto-repair:** if the NAS address changes, KirraNAS is expected
@@ -124,26 +125,37 @@ KirraNAS sets these when installing the bundle:
 | Variable | Set by KirraNAS to |
 |---|---|
 | `KIRRAPLAY_HOME` | The bundle data directory (above) |
-| `KIRRAPLAY_PORT` | `8771` |
-| `KIRRAPLAY_PUBLIC_URL` | `http://<nas-host-or-ip>:8771` — kept current by IP/host auto-repair |
-| `KIRRAPLAY_OIDC_ISSUER` | KirraNAS SSO issuer address |
-| `KIRRAPLAY_OIDC_CLIENT_ID` | Client ID KirraNAS registers for this bundle |
+| `KIRRAPLAY_PORT` | `8772` |
+| `KIRRAPLAY_PUBLIC_URL` | `http://<nas-host-or-ip>:8772` — kept current by IP/host auto-repair |
+| `KIRRAPLAY_OIDC_ISSUER` | `https://<nas-host-or-ip>:8768` |
+| `KIRRAPLAY_OIDC_CLIENT_ID` | `kirranas-kirraplaysuite` |
 | `KIRRAPLAY_OIDC_CLIENT_SECRET` | Client secret KirraNAS registers for this bundle |
-| `KIRRAPLAY_OIDC_REDIRECT_URI` | `http://<nas-host-or-ip>:8771/auth/oidc/callback` — kept current by IP/host auto-repair |
+| `KIRRAPLAY_OIDC_REDIRECT_URI` | `https://<nas-host-or-ip>:8482/auth/oidc/callback` — kept current by IP/host auto-repair |
 
-With all four OIDC variables present, "Continue with KirraNAS SSO" appears
+| `KIRRAPLAY_OIDC_CA_FILE` | Path to the KirraNAS CA certificate, so OIDC calls trust KirraNAS HTTPS |
+| `KIRRAPLAY_MODE` | `suite` for the bundle (standalone: `play`/`media`/`cast`) |
+
+With the OIDC variables present, "Continue with KirraNAS SSO" appears
 on each Gatekeeper page. The suite's own login remains available
-regardless.
+regardless. Before setup, the landing screen also offers the setup
+wizard for app-only users; after setup, only SSO or app-user sign-in.
 
-## Honest Phase 1 notes for the portal copy
+**Update path:** updating refreshes app code only. The data directory,
+OIDC client secret, mode and port config are preserved, progress/status
+is shown, and success is reported only after `GET /api/status` answers
+with the new version.
 
-- Music-first: library, in-app play, casting, playlists, resume.
+## Honest notes for the portal copy
+
+- Music + video: library GUI with poster walls, in-app play, casting
+  to speakers and TVs, playlists, resume, standalone app modes.
 - Plays the user's own files and open streams only; no subscription-service
   unlocking, no copy-protection bypass.
 - Speaker discovery needs the NAS and speakers on the same network segment
   (not guest Wi-Fi); manual add-by-address is the fallback.
-- Still being verified across real speaker models and home networks —
-  portal copy should not promise more than that.
+- Real Sonos cast and KirraNAS SSO verified on the founder's network
+  (26 Dec 2026); other speaker/TV models still being verified — portal
+  copy should not promise more than that.
 
 ## Credit
 

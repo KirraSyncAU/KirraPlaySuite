@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 — Phase 2 step 4: Suite bundle & standalone apps
+
+- Standalone modes: `KIRRAPLAY_MODE=play|media|cast|suite` (or
+  `--mode`, `install.sh --mode`); single-app installs open on their
+  app, hide other nav, share the same data/engine.
+- Installer: `--mode`/`--port`, config preserved across updates in
+  `kirraplaysuite.env` (mode, port, OIDC/SSO), health check before
+  success, progress in plain words.
+- Docker/compose: mode env, healthcheck, OIDC CA wiring, host
+  networking kept for discovery.
+- KirraNAS bundle contract: ports 8772/8482, Gatekeeper, OIDC incl.
+  `KIRRAPLAY_OIDC_CA_FILE`, native+Docker choice, never installed by
+  default, update preserves data+config.
+- README/USER-GUIDE/REPOS refresh; packaging + mode tests.
+
 All notable changes to KirraPlay Suite are recorded here.
 
 ## 0.4.0 — Phase 2 step 3: KirraCast TVs, grouping, now-playing (unreleased)

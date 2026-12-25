@@ -29,7 +29,9 @@ COPY static/ /app/static/
 
 ENV KIRRAPLAY_HOME=/data \
     KIRRAPLAY_PORT=8771 \
+    KIRRAPLAY_MODE=suite \
     PYTHONUNBUFFERED=1
+# KIRRAPLAY_MODE: suite (all three apps) or standalone play|media|cast.
 
 VOLUME ["/data"]
 EXPOSE 8771
@@ -37,4 +39,6 @@ EXPOSE 8771
 USER kirraplay
 
 # Health: GET /api/status (checked by KirraNAS / your own monitoring).
-CMD ["python3", "app.py", "--port", "8771"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+  CMD python3 -c "import os,urllib.request; urllib.request.urlopen('http://127.0.0.1:%s/api/status' % os.environ.get('KIRRAPLAY_PORT','8771'), timeout=4)"
+CMD ["python3", "app.py"]

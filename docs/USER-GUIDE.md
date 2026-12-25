@@ -170,7 +170,9 @@ installed the suite, through environment variables:
 | Variable | What it does | Default |
 |---|---|---|
 | `KIRRAPLAY_HOME` | Folder where data (database, settings) is stored | Alongside the app; `/opt/kirraplaysuite-data` in native installs, `/data` in Docker |
-| `KIRRAPLAY_PORT` | Port the suite listens on | `8771` |
+| `KIRRAPLAY_PORT` | Port the suite listens on | `8771` (8772 on KirraNAS) |
+| `KIRRAPLAY_MODE` | `suite` (all three apps) or standalone `play`/`media`/`cast` | `suite` |
+| `KIRRAPLAY_OIDC_CA_FILE` | KirraNAS CA certificate path, so SSO trusts KirraNAS HTTPS | Not set |
 | `KIRRAPLAY_PUBLIC_URL` | The address speakers should use to fetch music streams, e.g. `http://192.168.1.20:8771`. Set this if speakers cannot reach the server at the address your browser uses | Worked out automatically |
 | `KIRRAPLAY_OIDC_ISSUER` | KirraNAS SSO issuer address (enables "Continue with KirraNAS SSO") | Not set — own login only |
 | `KIRRAPLAY_OIDC_CLIENT_ID` | SSO client ID issued by KirraNAS | Not set |

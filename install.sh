@@ -7,7 +7,14 @@
 #
 # Run from the folder you downloaded/copied:
 #   sudo bash install.sh              install or repair/update (data kept)
+#   sudo bash install.sh --mode cast  standalone single app (play|media|cast|suite)
+#   sudo bash install.sh --port 8772  listen on a different port
 #   sudo bash install.sh --uninstall  remove the app and service (data kept)
+#
+# Update path: re-running preserves data AND config
+# (/opt/kirraplaysuite-data/kirraplaysuite.env — mode, port, OIDC/SSO
+# settings). New --mode/--port values update that file; nothing else
+# in it is touched.
 #
 # Re-running the installer is safe: it repairs missing pieces, updates the
 # app files, and always preserves your data in /opt/kirraplaysuite-data.
@@ -19,7 +26,9 @@ DATA_DIR="/opt/kirraplaysuite-data"
 SERVICE_NAME="kirraplaysuite"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 SYSTEM_USER="kirraplay"
-PORT="8771"
+PORT=""
+MODE=""
+ENV_FILE="$DATA_DIR/kirraplaysuite.env"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 say()  { printf '%s\n' "$*"; }
@@ -118,6 +127,42 @@ copy_app() {
     chmod 750 "$DATA_DIR"
 }
 
+write_env() {
+    # Config lives with the data so updates/repairs never lose SSO or
+    # mode/port choices. Existing file: only MODE/PORT lines change,
+    # and only when the installer was given new values.
+    mkdir -p "$DATA_DIR"
+    if [ ! -f "$ENV_FILE" ]; then
+        cat > "$ENV_FILE" <<EOF
+# KirraPlay Suite config — kept across updates. Edit, then:
+#   systemctl restart $SERVICE_NAME
+KIRRAPLAY_MODE=${MODE:-suite}
+KIRRAPLAY_PORT=${PORT:-8771}
+# KirraNAS SSO (optional; bundle install fills these in):
+#KIRRAPLAY_OIDC_ISSUER=https://<nas-host>:8768
+#KIRRAPLAY_OIDC_CLIENT_ID=kirranas-kirraplaysuite
+#KIRRAPLAY_OIDC_CLIENT_SECRET=
+#KIRRAPLAY_OIDC_REDIRECT_URI=https://<nas-host>:8482/auth/oidc/callback
+#KIRRAPLAY_OIDC_CA_FILE=/path/to/kirranas-ca.pem
+EOF
+        say "Wrote config $ENV_FILE"
+    else
+        say "Keeping existing config $ENV_FILE (data and SSO settings preserved)."
+        if [ -n "$MODE" ]; then
+            sed -i "s/^KIRRAPLAY_MODE=.*/KIRRAPLAY_MODE=$MODE/" "$ENV_FILE"
+        fi
+        if [ -n "$PORT" ]; then
+            sed -i "s/^KIRRAPLAY_PORT=.*/KIRRAPLAY_PORT=$PORT/" "$ENV_FILE"
+        fi
+    fi
+    MODE="$(grep -E '^KIRRAPLAY_MODE=' "$ENV_FILE" | tail -1 | cut -d= -f2)"
+    PORT="$(grep -E '^KIRRAPLAY_PORT=' "$ENV_FILE" | tail -1 | cut -d= -f2)"
+    [ -n "$MODE" ] || MODE="suite"
+    [ -n "$PORT" ] || PORT="8771"
+    chown "$SYSTEM_USER:$SYSTEM_USER" "$ENV_FILE"
+    chmod 640 "$ENV_FILE"
+}
+
 write_service() {
     say "Writing systemd service $SERVICE_FILE..."
     cat > "$SERVICE_FILE" <<EOF
@@ -132,8 +177,8 @@ User=$SYSTEM_USER
 Group=$SYSTEM_USER
 WorkingDirectory=$APP_DIR
 Environment=KIRRAPLAY_HOME=$DATA_DIR
-Environment=KIRRAPLAY_PORT=$PORT
-ExecStart=/usr/bin/env python3 $APP_DIR/app.py --port $PORT
+EnvironmentFile=-$ENV_FILE
+ExecStart=/usr/bin/env python3 $APP_DIR/app.py
 Restart=on-failure
 RestartSec=3
 
@@ -148,7 +193,16 @@ start_service() {
         systemctl enable "$SERVICE_NAME" >/dev/null 2>&1 || true
         systemctl restart "$SERVICE_NAME" \
             || die "Service failed to start. Check: journalctl -u $SERVICE_NAME -n 50"
-        say "Service '$SERVICE_NAME' is enabled and running."
+        say "Service '$SERVICE_NAME' is enabled; checking health..."
+        local i
+        for i in 1 2 3 4 5 6 7 8 9 10; do
+            if python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:$PORT/api/status', timeout=3)" 2>/dev/null; then
+                say "Health check passed: /api/status answers on port $PORT (mode: $MODE)."
+                return 0
+            fi
+            sleep 1
+        done
+        die "Service started but /api/status did not answer on port $PORT. Check: journalctl -u $SERVICE_NAME -n 50"
     else
         warn "systemd does not appear to be running on this machine."
         warn "Start the suite manually with:"
@@ -179,6 +233,7 @@ do_install() {
     check_python
     create_user
     copy_app
+    write_env
     write_service
     start_service
     say ""
@@ -215,19 +270,26 @@ do_uninstall() {
     say "To reinstall later, run: sudo bash install.sh"
 }
 
-case "${1:-}" in
-    ""|--install)
-        do_install
-        ;;
-    --uninstall)
-        do_uninstall
-        ;;
-    -h|--help)
-        say "Usage: sudo bash install.sh [--uninstall]"
-        say "  (no option)   install or repair/update KirraPlay Suite (data kept)"
-        say "  --uninstall   remove the app and service (data kept)"
-        ;;
-    *)
-        die "Unknown option: $1 (try --help)"
-        ;;
-esac
+ACTION="install"
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --install) ACTION="install" ;;
+        --uninstall) ACTION="uninstall" ;;
+        --mode)
+            shift; MODE="${1:-}"
+            case "$MODE" in suite|play|media|cast) ;;
+                *) die "--mode must be suite, play, media or cast" ;; esac ;;
+        --port)
+            shift; PORT="${1:-}"
+            case "$PORT" in ''|*[!0-9]*) die "--port must be a number" ;; esac ;;
+        -h|--help)
+            say "Usage: sudo bash install.sh [--mode suite|play|media|cast] [--port N] [--uninstall]"
+            say "  (no option)   install or repair/update KirraPlay Suite (data+config kept)"
+            say "  --mode        standalone single app instead of the full suite"
+            say "  --uninstall   remove the app and service (data+config kept)"
+            exit 0 ;;
+        *) die "Unknown option: $1 (try --help)" ;;
+    esac
+    shift
+done
+if [ "$ACTION" = "uninstall" ]; then do_uninstall; else do_install; fi

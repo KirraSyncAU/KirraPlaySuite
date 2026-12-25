@@ -20,8 +20,21 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.4.0"
-APP_NAME = "KirraPlay Suite"
+VERSION = "0.5.0"
+# Standalone modes (Phase 2 step 4): one codebase, four entry points.
+# KIRRAPLAY_MODE=suite (default, all three apps) | play | media | cast.
+# A single-app mode opens on that app and hides the other apps' nav;
+# the shared library/accounts/casting engine underneath is unchanged,
+# so data is identical whichever mode a household runs.
+MODES = {"suite": ("KirraPlay Suite", ["play", "media", "cast"]),
+         "play": ("KirraPlay", ["play"]),
+         "media": ("KirraMedia", ["media"]),
+         "cast": ("KirraCast", ["cast"])}
+MODE = os.environ.get("KIRRAPLAY_MODE", "suite").strip().lower()
+if MODE not in MODES:
+    MODE = "suite"
+APP_NAME, MODE_AREAS = MODES[MODE]
+DEFAULT_AREA = MODE_AREAS[0]
 AUDIO_EXTS = {".mp3", ".flac", ".ogg", ".oga", ".wav", ".m4a", ".aac", ".opus"}
 VIDEO_EXTS = {".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".wmv",
               ".flv", ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".ogv"}
@@ -1884,6 +1897,8 @@ class Handler(BaseHTTPRequestHandler):
             user = self.current_user()
             return self.send_json({
                 "app": APP_NAME, "version": VERSION,
+                "mode": MODE, "areas": MODE_AREAS,
+                "default_area": DEFAULT_AREA,
                 "needs_setup": user_count() == 0,
                 "user": ({"username": user["username"],
                           "is_admin": bool(user["is_admin"])} if user else None),
@@ -2961,7 +2976,14 @@ def main():
     parser.add_argument("--port", type=int,
                         default=int(os.environ.get("KIRRAPLAY_PORT", "8771")))
     parser.add_argument("--host", default=os.environ.get("KIRRAPLAY_HOST", "0.0.0.0"))
+    parser.add_argument("--mode", choices=sorted(MODES), default=MODE,
+                        help="suite (default) or a standalone app: "
+                             "play, media or cast")
     args = parser.parse_args()
+    if args.mode != MODE:
+        globals()["MODE"] = args.mode
+        globals()["APP_NAME"], globals()["MODE_AREAS"] = MODES[args.mode]
+        globals()["DEFAULT_AREA"] = MODE_AREAS[0]
     init_db()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print("%s %s listening on http://%s:%s/  (data: %s)" %

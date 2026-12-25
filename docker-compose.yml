@@ -23,7 +23,7 @@
 services:
   kirraplaysuite:
     build: .
-    image: kirraplaysuite:0.1.0
+    image: kirraplaysuite:0.5.0
     container_name: kirraplaysuite
     restart: unless-stopped
     # Share the computer's network so speaker discovery works (see above).
@@ -34,6 +34,8 @@ services:
       # Where the library database and settings live (the /data volume).
       KIRRAPLAY_HOME: /data
       KIRRAPLAY_PORT: "8771"
+      # suite = all three apps; or standalone: play | media | cast
+      KIRRAPLAY_MODE: "suite"
       # Address speakers use to fetch music streams. Usually worked out
       # automatically; uncomment and set if speakers cannot reach the
       # server, e.g. http://192.168.1.20:8771
@@ -43,7 +45,9 @@ services:
       # KIRRAPLAY_OIDC_ISSUER: "https://your-nas.example/oidc"
       # KIRRAPLAY_OIDC_CLIENT_ID: "kirraplaysuite"
       # KIRRAPLAY_OIDC_CLIENT_SECRET: "replace-with-the-secret-from-kirranas"
-      # KIRRAPLAY_OIDC_REDIRECT_URI: "http://192.168.1.20:8771/auth/oidc/callback"
+      # KIRRAPLAY_OIDC_REDIRECT_URI: "https://192.168.1.20:8482/auth/oidc/callback"
+      # KirraNAS serves HTTPS with its own CA; mount it and point here:
+      # KIRRAPLAY_OIDC_CA_FILE: "/data/kirranas-ca.pem"
     volumes:
       # Suite data (database, playlists, settings) — kept across updates.
       - kirraplay-data:/data

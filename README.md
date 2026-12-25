@@ -11,7 +11,8 @@ KirraPlay Suite is three apps in one bundle, made to work together:
 - **KirraCast** — discover and cast. Find network speakers and TVs on your
   home network and send music to them.
 
-Version **0.4.0** (Phase 2 step 3: KirraCast TVs, grouping, now-playing). It runs on a Linux computer, a NAS, or a small
+Version **0.5.0** (Phase 2 complete: video, library GUI, TV casting,
+standalone app modes, bundle/update polish). It runs on a Linux computer, a NAS, or a small
 home server. Everything stays on your own machine and your own network.
 Online metadata lookup is **off by default** — nothing about your library is
 sent anywhere unless you turn that on yourself.
@@ -43,7 +44,7 @@ sent anywhere unless you turn that on yourself.
 - **Speakers stay audio-only; TVs get video** — "Play on…" sends music to
   speakers/rooms and music or video to TVs, and says so plainly.
 
-## What Phase 1 does
+## What it does
 
 - **Music library** — add one or more music folders, scan them, and browse
   and search by artist, album, title and more. Tags are read from your files
@@ -66,6 +67,21 @@ sent anywhere unless you turn that on yourself.
 - **Format conversion when needed** — some speakers only accept certain
   audio formats. If the optional **FFmpeg** tool is installed, the suite can
   convert a track on the fly into a format the speaker understands.
+
+## Standalone apps
+
+Each app also runs on its own — same codebase, same data:
+
+    KIRRAPLAY_MODE=play   python3 app.py --port 8771   # KirraPlay only
+    KIRRAPLAY_MODE=media  python3 app.py --port 8771   # KirraMedia only
+    KIRRAPLAY_MODE=cast   python3 app.py --port 8771   # KirraCast only
+    sudo bash install.sh --mode cast                   # native standalone
+
+A standalone install opens on its app and hides the other apps'
+navigation. The bundle (`suite`, the default) shows all three.
+On KirraNAS the bundle runs on port 8772 with HTTPS 8482, Gatekeeper
+pages and KirraNAS SSO; it is never installed by default — you choose
+it in the App Store, native or Docker.
 
 ## Honest limits — please read
 

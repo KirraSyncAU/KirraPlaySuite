@@ -44,21 +44,24 @@
   "contact": "KirraSyncAU@gmail.com",
   "credit": "Concept, idea, product vision and project management \u2014 Rasel Mahmud (founder, KirraSyncAU); developers Ashi and Arizrah on his team.",
   "defaultMediaBundle": true,
-  "description": "Three apps in one bundle: KirraPlay (player), KirraMedia (music library server) and KirraCast (discover and cast to network speakers and TVs). No subscription, no cloud account, online metadata lookup off by default. Plays your own files and open streams only.",
+  "description": "Three apps in one bundle: KirraPlay (music+video player), KirraMedia (library server with poster walls) and KirraCast (discover and cast to network speakers and TVs). Each app can also run standalone. No subscription, no cloud account, online metadata off by default.",
   "environment": {
     "KIRRAPLAY_HOME": "Bundle data directory (native: /opt/kirraplaysuite-data; Docker: /data)",
-    "KIRRAPLAY_OIDC_CLIENT_ID": "Client ID KirraNAS registers for this bundle",
-    "KIRRAPLAY_OIDC_CLIENT_SECRET": "Client secret KirraNAS registers for this bundle",
-    "KIRRAPLAY_OIDC_ISSUER": "KirraNAS SSO issuer address",
-    "KIRRAPLAY_OIDC_REDIRECT_URI": "http://<nas-host-or-ip>:8771/auth/oidc/callback \u2014 kept current by IP/host auto-repair",
-    "KIRRAPLAY_PORT": "8771",
-    "KIRRAPLAY_PUBLIC_URL": "http://<nas-host-or-ip>:8771 \u2014 address speakers fetch streams from; kept current by IP/host auto-repair"
+    "KIRRAPLAY_MODE": "suite (bundle default); standalone installs may use play|media|cast",
+    "KIRRAPLAY_OIDC_CA_FILE": "Path to the KirraNAS CA certificate so OIDC calls trust KirraNAS HTTPS",
+    "KIRRAPLAY_OIDC_CLIENT_ID": "kirranas-kirraplaysuite (registered by KirraNAS at install)",
+    "KIRRAPLAY_OIDC_CLIENT_SECRET": "Client secret KirraNAS registers for this bundle; preserved across updates",
+    "KIRRAPLAY_OIDC_ISSUER": "https://<nas-host-or-ip>:8768 \u2014 KirraNAS SSO issuer",
+    "KIRRAPLAY_OIDC_REDIRECT_URI": "https://<nas-host-or-ip>:8482/auth/oidc/callback \u2014 kept current by IP/host auto-repair",
+    "KIRRAPLAY_PORT": "8772 (KirraNAS bundle; standalone default 8771)",
+    "KIRRAPLAY_PUBLIC_URL": "http://<nas-host-or-ip>:8772 \u2014 address speakers fetch streams from; kept current by IP/host auto-repair"
   },
   "healthEndpoint": {
     "method": "GET",
     "path": "/api/status",
-    "port": 8771
+    "port": 8772
   },
+  "httpsPort": 8482,
   "id": "kirraplaysuite",
   "install": {
     "choices": [
@@ -86,6 +89,8 @@
     "idempotentRepairOnRerun": true,
     "progressStatusLogsRetry": true,
     "uninstallKeepsDataByDefault": true,
+    "updateNote": "Re-running install/update refreshes app code only; data directory, OIDC client secret, mode and port config are preserved. Verify /api/status version after update.",
+    "updatePreservesDataAndConfig": true,
     "verifyHealthBeforeSuccess": true
   },
   "installedByDefault": false,
@@ -98,6 +103,7 @@
   "lifecycle": {
     "actions": [
       "install",
+      "update",
       "start",
       "stop",
       "restart",
@@ -115,8 +121,8 @@
     "ipHostAutoRepair": "On NAS address change, update portal links, OIDC redirect URI and KIRRAPLAY_PUBLIC_URL to the new host/IP, then restart or signal the service.",
     "manualAddByAddress": true
   },
-  "notes": "Phase 1, music-first. Pending verification across real speaker models and home networks. Not published for download yet \u2014 install from a local copy of the bundle folder.",
-  "port": 8771,
+  "notes": "Phase 2 complete (v0.5.0): video, library GUI, TV casting, standalone modes. Real Sonos cast + KirraNAS SSO verified on Rasel's network 26 Dec 2026; grouping sync across two speakers still pending.",
+  "port": 8772,
   "publisher": "KirraSyncAU",
   "requirements": {
     "cloud": "none",
@@ -136,5 +142,5 @@
     "protocol": "OIDC"
   },
   "tagline": "Your music, played anywhere in the house \u2014 player, library and casting in one bundle.",
-  "version": "0.1.0"
+  "version": "0.5.0"
 }

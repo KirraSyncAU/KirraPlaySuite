@@ -18,3 +18,7 @@ Style B SVG icon.
 Credit: concept, idea, product vision and project management —
 Rasel Mahmud (founder, KirraSyncAU); developers Ashi and Arizrah.
 Copyright contact: KirraSyncAU@gmail.com
+
+Version 0.5.0 (Phase 2 step 4): suite bundle polish — standalone
+modes (`KIRRAPLAY_MODE=play|media|cast|suite`), update path preserving
+data+config, KirraNAS ports 8772/8482, OIDC CA wiring.
