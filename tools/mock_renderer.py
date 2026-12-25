@@ -18,27 +18,34 @@ Concept, idea, product vision and project management — Rasel Mahmud
 import argparse, json, re, threading, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-STATE = {"uri": "", "title": "", "state": "STOPPED", "volume": 25,
+STATE = {"uri": "", "title": "", "artist": "", "album": "", "art": "",
+         "state": "STOPPED", "volume": 25,
          "muted": 0, "position": 0, "duration": 180}
 LOCK = threading.Lock()
+INSTANCES = {}  # port -> {"state":..., "name":..., "kind":..., "udn":...}
+
+def _inst(handler):
+    return INSTANCES.get(handler.server.server_address[1]) or {
+        "state": STATE, "name": NAME, "kind": KIND, "udn": UDN}
 NAME = "Kitchen Speaker"
 UDN = "uuid:RINCON_KIRRAMOCK0001"
+KIND = "speaker"  # or "tv": advertises video sink protocols
 
 DESCRIPTION = """<?xml version="1.0"?>
 <root xmlns="urn:schemas-upnp-org:device-1-0">
  <specVersion><major>1</major><minor>0</minor></specVersion>
  <device>
-  <deviceType>urn:schemas-upnp-org:device:ZonePlayer:1</deviceType>
+  <deviceType>{outer_type}</deviceType>
   <friendlyName>{name}</friendlyName>
   <manufacturer>KirraSyncAU Test</manufacturer>
-  <modelName>Mock Renderer</modelName>
+  <modelName>{model}</modelName>
   <UDN>uuid:kirra-mock-zone-0001</UDN>
   <deviceList>
    <device>
     <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
     <friendlyName>{name}</friendlyName>
     <manufacturer>KirraSyncAU Test</manufacturer>
-    <modelName>Mock Renderer</modelName>
+    <modelName>{model}</modelName>
     <UDN>{udn}</UDN>
     <serviceList>
      <service>
@@ -47,6 +54,13 @@ DESCRIPTION = """<?xml version="1.0"?>
       <controlURL>/MediaRenderer/AVTransport/Control</controlURL>
       <eventSubURL>/MediaRenderer/AVTransport/Event</eventSubURL>
       <SCPDURL>/xml/AVTransport1.xml</SCPDURL>
+     </service>
+     <service>
+      <serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType>
+      <serviceId>urn:upnp-org:serviceId:ConnectionManager</serviceId>
+      <controlURL>/MediaRenderer/ConnectionManager/Control</controlURL>
+      <eventSubURL>/MediaRenderer/ConnectionManager/Event</eventSubURL>
+      <SCPDURL>/xml/ConnectionManager1.xml</SCPDURL>
      </service>
      <service>
       <serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType>
@@ -99,8 +113,15 @@ class MockHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
         if parsed.path == "/xml/device_description.xml":
-            return self._send(DESCRIPTION.format(name=NAME, udn=UDN))
+            inst = _inst(self)
+            tv = inst["kind"] == "tv"
+            return self._send(DESCRIPTION.format(
+                name=inst["name"], udn=inst["udn"],
+                outer_type=("urn:schemas-upnp-org:device:TV:1" if tv
+                            else "urn:schemas-upnp-org:device:ZonePlayer:1"),
+                model="Mock TV" if tv else "Mock Renderer"))
         if parsed.path == "/mock/external":
+            STATE = _inst(self)["state"]
             with LOCK:
                 STATE["uri"] = qs.get("uri", ["http://elsewhere.example/track.mp3"])[0]
                 STATE["title"] = qs.get("title", ["Someone Else's Song"])[0]
@@ -109,7 +130,8 @@ class MockHandler(BaseHTTPRequestHandler):
             return self._send(json.dumps({"ok": True}), "application/json")
         if parsed.path == "/mock/state":
             with LOCK:
-                return self._send(json.dumps(STATE), "application/json")
+                return self._send(json.dumps(_inst(self)["state"]),
+                                  "application/json")
         self.send_response(404)
         self.send_header("Content-Length", "0")
         self.end_headers()
@@ -129,12 +151,18 @@ class MockHandler(BaseHTTPRequestHandler):
                     .replace("&quot;", '"').replace("&amp;", "&"))
         avt = "urn:schemas-upnp-org:service:AVTransport:1"
         rcs = "urn:schemas-upnp-org:service:RenderingControl:1"
+        STATE = _inst(self)["state"]
         with LOCK:
             if action == "SetAVTransportURI":
                 STATE["uri"] = arg("CurrentURI")
                 meta = arg("CurrentURIMetaData")
                 tm = re.search(r"<dc:title>([^<]+)</dc:title>", meta)
                 STATE["title"] = tm.group(1) if tm else ""
+                for key, tag in (("artist", "upnp:artist"),
+                                 ("album", "upnp:album"),
+                                 ("art", "upnp:albumArtURI")):
+                    mm = re.search(r"<%s>([^<]+)</%s>" % (tag, tag), meta)
+                    STATE[key] = mm.group(1) if mm else ""
                 STATE["position"] = 0
                 return self._send(soap_response(action, avt, {}))
             if action == "Play":
@@ -153,10 +181,26 @@ class MockHandler(BaseHTTPRequestHandler):
                 return self._send(soap_response(action, avt, {
                     "CurrentTransportState": STATE["state"],
                     "CurrentTransportStatus": "OK", "CurrentSpeed": "1"}))
+            if action == "GetProtocolInfo":
+                sink = ("http-get:*:video/mp4:*,http-get:*:video/x-matroska:*,"
+                        "http-get:*:audio/mpeg:*" if _inst(self)["kind"] == "tv" else
+                        "http-get:*:audio/mpeg:*,http-get:*:audio/flac:*")
+                return self._send(soap_response(
+                    action,
+                    "urn:schemas-upnp-org:service:ConnectionManager:1",
+                    {"Source": "", "Sink": sink}))
+            if action in ("Next", "Previous"):
+                STATE["position"] = 0
+                return self._send(soap_response(action, avt, {}))
             if action == "GetPositionInfo":
                 meta = ('&lt;DIDL-Lite&gt;&lt;item&gt;&lt;dc:title&gt;%s'
-                        '&lt;/dc:title&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;'
-                        % esc(STATE["title"]))
+                        '&lt;/dc:title&gt;&lt;upnp:artist&gt;%s'
+                        '&lt;/upnp:artist&gt;&lt;upnp:album&gt;%s'
+                        '&lt;/upnp:album&gt;&lt;upnp:albumArtURI&gt;%s'
+                        '&lt;/upnp:albumArtURI&gt;&lt;/item&gt;'
+                        '&lt;/DIDL-Lite&gt;'
+                        % (esc(STATE["title"]), esc(STATE["artist"]),
+                           esc(STATE["album"]), esc(STATE["art"])))
                 return self._send(soap_response(action, avt, {
                     "Track": "1", "TrackDuration": hms(STATE["duration"]),
                     "TrackMetaData": meta, "TrackURI": esc(STATE["uri"]),
@@ -177,8 +221,7 @@ class MockHandler(BaseHTTPRequestHandler):
                 STATE["state"] = "STOPPED"
                 return self._send(soap_response(action, avt, {}))
             if action == "SetZoneAttributes":
-                global NAME
-                NAME = arg("DesiredZoneName") or NAME
+                _inst(self)["name"] = arg("DesiredZoneName") or _inst(self)["name"]
                 return self._send(soap_response(
                     action,
                     "urn:schemas-upnp-org:service:DeviceProperties:1", {}))
@@ -189,9 +232,17 @@ class MockHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
-def serve(port=14099, name="Kitchen Speaker"):
-    global NAME
+def serve(port=14099, name="Kitchen Speaker", kind="speaker", udn=None):
+    global NAME, KIND, UDN
     NAME = name
+    KIND = kind
+    if udn:
+        UDN = udn
+    INSTANCES[port] = {
+        "state": {"uri": "", "title": "", "artist": "", "album": "",
+                  "art": "", "state": "STOPPED", "volume": 25, "muted": 0,
+                  "position": 0, "duration": 180},
+        "name": name, "kind": kind, "udn": UDN}
     server = ThreadingHTTPServer(("127.0.0.1", port), MockHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
@@ -200,8 +251,10 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=14099)
     ap.add_argument("--name", default="Kitchen Speaker")
+    ap.add_argument("--kind", choices=["speaker", "tv"], default="speaker")
     a = ap.parse_args()
     NAME = a.name
+    KIND = a.kind
     print("Mock renderer '%s' on http://127.0.0.1:%d/xml/device_description.xml"
           % (NAME, a.port))
     ThreadingHTTPServer(("0.0.0.0", a.port), MockHandler).serve_forever()

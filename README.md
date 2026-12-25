@@ -11,7 +11,7 @@ KirraPlay Suite is three apps in one bundle, made to work together:
 - **KirraCast** — discover and cast. Find network speakers and TVs on your
   home network and send music to them.
 
-Version **0.3.0** (Phase 2 step 2: KirraMedia library GUI). It runs on a Linux computer, a NAS, or a small
+Version **0.4.0** (Phase 2 step 3: KirraCast TVs, grouping, now-playing). It runs on a Linux computer, a NAS, or a small
 home server. Everything stays on your own machine and your own network.
 Online metadata lookup is **off by default** — nothing about your library is
 sent anywhere unless you turn that on yourself.
@@ -40,8 +40,8 @@ sent anywhere unless you turn that on yourself.
 - **Conversion on demand** — formats a browser cannot play directly are
   converted on the server first, with progress shown; converted copies are
   cached so the next play is instant. Needs FFmpeg on the server.
-- **Speakers stay audio-only** — "Play on…" hands music to rooms; video
-  stays on your screen, and the app says so plainly.
+- **Speakers stay audio-only; TVs get video** — "Play on…" sends music to
+  speakers/rooms and music or video to TVs, and says so plainly.
 
 ## What Phase 1 does
 
@@ -53,9 +53,11 @@ sent anywhere unless you turn that on yourself.
   your music folders by clicking, instead of typing paths.
 - **Play in the app** — play tracks in your browser, with a queue, shuffle,
   repeat, and **resume** — reopen the app and continue where you stopped.
-- **Play on speakers** — discover network speakers and TVs that accept
-  UPnP/DLNA casting, and send music to a room. Grouping and multi-room
-  behaviour depends on what your speakers themselves support.
+- **Play on speakers & TVs** — discover network speakers and TVs that
+  accept UPnP/DLNA casting (each device is asked what it can play, so TVs
+  are recognised), send music anywhere and video to TVs, group devices
+  into your own rooms with ★ presets and sync-state display, and control
+  everything with rich now-playing (artwork, progress, queue).
 - **Playlists** — create playlists in the app, and import/export standard
   `.m3u` playlist files.
 - **Your own login** — the suite has its own accounts. If you run KirraNAS,

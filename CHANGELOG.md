@@ -2,6 +2,29 @@
 
 All notable changes to KirraPlay Suite are recorded here.
 
+## 0.4.0 — Phase 2 step 3: KirraCast TVs, grouping, now-playing (unreleased)
+
+- TV renderer support: discovery asks each device what it can play
+  (ConnectionManager sink protocols), so TVs are recognised as 📺 TV
+  and speakers as 🔊 Speaker. Video + audio cast to TVs with artwork;
+  video to a speaker is refused plainly and greyed out in Play on….
+- Cast from detail pages, poster cards, track rows, playlists and the
+  current queue; your rooms are Play on… targets too.
+- Grouping polish: ★ room presets with Apply preset (group only),
+  group previous/next/pause/resume/stop, sync-state display with
+  coordinator, joined-in-sync vs same-stream members, online count.
+- Rich now-playing: artwork, title, artist/album, progress, queue
+  position; signed artwork URLs for devices that cannot log in.
+- Device rename survives rediscovery; Forget removes a device and its
+  room membership; remembered devices auto-reconnect/repair control
+  URLs when they come back.
+- Diagnostics: Network check card (online/TV/speaker counts, offline
+  remembered devices, Docker host-networking) plus VLAN/mDNS, guest
+  Wi-Fi, AP-isolation and TV-awake hints in plain words.
+- Honest limits unchanged: no proprietary phone-to-TV casting protocol
+  claims (research-gated Phase 4); speakers remain audio-only.
+- Tests 22/22 (17 previous + 5 KirraCast with mock TV + mock speaker).
+
 ## 0.3.0 — Phase 2 step 2: KirraMedia library GUI (unreleased)
 
 - Home: Continue watching / Continue listening with resume progress,

@@ -179,3 +179,7 @@ html[data-theme="light"] .poster-fallback{background:linear-gradient(160deg,var(
   .poster-row{grid-auto-columns:minmax(140px,165px)}
   .detail-img{width:120px}
 }
+
+.now-playing{display:flex;gap:.8rem;align-items:center;margin:.4rem 0}
+.now-art{width:72px;height:72px;object-fit:cover;border-radius:10px;flex:none;background:#241a3d}
+.now-art-empty{display:flex;align-items:center;justify-content:center;font-size:1.8rem}

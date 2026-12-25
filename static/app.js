@@ -24,6 +24,7 @@ var state = {
   rooms: [],
   kirraRooms: [],
   diagnostics: [],
+  diagnosticsDetail: null,
   castTimer: null,
   folder: { path: '', parent: null, mode: 'library', selected: '' },
   pendingPlaylistTrack: null,
@@ -884,8 +885,7 @@ function trackRow(t) {
     '<button type="button" class="btn small-btn" data-track-queue="' + esc(t.id) + '">+ Queue</button>' +
     '<button type="button" class="btn small-btn" data-track-playlist="' + esc(t.id) + '">+ Playlist</button>' +
     stateButtons(t) +
-    (isVideo(t) ? '<span class="badge" title="Speakers play audio only">Video</span>'
-                : '<button type="button" class="btn small-btn" data-track-cast="' + esc(t.id) + '">Play on…</button>') +
+    '<button type="button" class="btn small-btn" data-track-cast="' + esc(t.id) + '">Play on…</button>' +
     '</div></div>';
 }
 var trackCache = {};
@@ -1155,8 +1155,8 @@ function trackCard(t, resume) {
       (resume && t.position ? t.position : 0) + '">▶ ' + (resume && t.position > 5 ? 'Resume' : 'Play') + '</button>' +
     '<button type="button" class="btn small-btn" data-card-queue="' + esc(t.id) + '">+ Queue</button>' +
     stateButtons(t) +
-    (isVideo(t) ? '<button type="button" class="btn small-btn" data-card-detail="movie" data-detail-id="' + esc(t.id) + '">Details</button>'
-                : '<button type="button" class="btn small-btn" data-card-cast="' + esc(t.id) + '">Play on…</button>') +
+    (isVideo(t) ? '<button type="button" class="btn small-btn" data-card-detail="movie" data-detail-id="' + esc(t.id) + '">Details</button>' : '') +
+    '<button type="button" class="btn small-btn" data-card-cast="' + esc(t.id) + '">Play on…</button>' +
     '</div></div></article>';
 }
 function groupCard(g) {
@@ -1291,7 +1291,7 @@ function openDetail(kind, name, artist, id) {
       '<div class="row wrap">' +
       '<button type="button" class="btn btn-primary" data-detail-playall>▶ Play all</button>' +
       '<button type="button" class="btn" data-detail-queueall>+ Queue all</button>' +
-      (tracks.length && !isVideo(tracks[0])
+      (tracks.length
         ? '<button type="button" class="btn" data-detail-cast>Play on…</button>' : '') +
       '<button type="button" class="btn btn-ghost" data-detail-close>Close</button>' +
       '</div></div></div><div class="track-list">' + listHtml + '</div>';
@@ -1311,6 +1311,7 @@ function detailRow(t) {
     '<button type="button" class="btn small-btn btn-primary" data-card-play="' + esc(t.id) +
       '" data-resume="' + (t.position || 0) + '">▶</button>' +
     '<button type="button" class="btn small-btn" data-card-queue="' + esc(t.id) + '">+ Queue</button>' +
+    '<button type="button" class="btn small-btn" data-card-cast="' + esc(t.id) + '">Play on…</button>' +
     stateButtons(t) + '</div></div>';
 }
 function playTracks(tracks, queueOnly) {
@@ -1437,12 +1438,41 @@ function loadRooms(quiet) {
     state.kirraRooms = data.kirra_rooms || [];
     renderKirraRooms();
     state.diagnostics = data.diagnostics || [];
+    state.diagnosticsDetail = data.diagnostics_detail || null;
+    renderDiagnostics();
     renderRooms();
     return data;
   }).catch(function (err) {
-    $('castStatus').textContent = 'Could not load rooms — ' + err.message + ' Tap Discover speakers to retry.';
+    $('castStatus').textContent = 'Could not load rooms — ' + err.message + ' Tap Discover to retry.';
     if (!quiet) $('roomsList').innerHTML = '<p class="error-text">' + esc(err.message) + '</p>';
   });
+}
+function renderDiagnostics() {
+  var box = $('castDiagnostics');
+  if (!box) return;
+  var d = state.diagnosticsDetail;
+  if (!d) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = '<h2>Network check</h2>' + (d.checks || []).map(function (c) {
+    return '<p>' + (c.ok ? '✅' : '⚠️') + ' <strong>' + esc(c.label) +
+      ':</strong> ' + esc(c.detail) + '</p>';
+  }).join('') +
+    '<details><summary>Speakers or TV not showing up?</summary><ul class="checklist">' +
+    (d.hints || []).map(function (h) { return '<li>' + esc(h) + '</li>'; }).join('') +
+    '</ul></details>';
+}
+function deviceKindLabel(room) {
+  return room.kind === 'tv' ? '📺 TV' : '🔊 Speaker';
+}
+function syncLabel(room) {
+  return {
+    'playing-together': '▶ Playing together in sync',
+    'playing': '▶ Playing',
+    'grouped': 'Grouped and ready',
+    'not-grouped': 'Not grouped yet — tap Apply preset or Group & play',
+    'offline': 'Members offline',
+    'empty': 'No members yet'
+  }[room.sync_state] || room.sync_state || '';
 }
 function renderRooms() {
   var rooms = state.rooms;
@@ -1452,7 +1482,7 @@ function renderRooms() {
   }).join('');
   if (!rooms.length) {
     $('roomsList').innerHTML = '';
-    $('castStatus').textContent = 'No rooms yet — tap Discover speakers.';
+    $('castStatus').textContent = 'No devices yet — tap Discover.';
     return;
   }
   $('castStatus').textContent = rooms.length + (rooms.length === 1 ? ' room' : ' rooms') + ' · updates every few seconds while you are here.';
@@ -1472,14 +1502,20 @@ function renderRooms() {
     return '<article class="room-card">' +
       '<div class="row space-between wrap"><h2>' + esc(room.name || 'Speaker') + '</h2>' +
       '<span class="badge ' + (room.online ? 'ok' : 'off') + '">' + esc(roomStateLabel(room)) + '</span></div>' +
-      '<p class="muted small">' + esc(room.model || 'Speaker') +
+      '<p class="muted small">' + deviceKindLabel(room) + ' · ' + esc(room.model || (room.kind === 'tv' ? 'TV' : 'Speaker')) +
       (room.online ? '' : ' · last seen ' + esc(fmtDate(room.last_seen))) + '</p>' +
       (room.controlled_elsewhere
         ? '<div class="banner"><strong>Controlled elsewhere.</strong> Another app or device is controlling this room right now. ' +
           '<button type="button" class="btn small-btn btn-primary" data-room-takeover="' + esc(room.id) + '">Take over</button></div>'
         : '') +
-      '<p>' + (np ? '<strong>' + esc(np.title || 'Playing') + '</strong>' + (np.artist ? '<br><span class="muted">' + esc(np.artist) + '</span>' : '')
-                  : '<span class="muted">Nothing playing in this room.</span>') + '</p>' +
+      (np ? '<div class="now-playing">' +
+              (np.art_url ? '<img class="now-art" alt="" loading="lazy" src="' + esc(np.art_url) + '">' : '<div class="now-art now-art-empty">' + (room.kind === 'tv' ? '📺' : '🎵') + '</div>') +
+              '<div><strong>' + esc(np.title || 'Playing') + '</strong>' +
+              (np.artist ? '<br><span class="muted">' + esc(np.artist) + '</span>' : '') +
+              (np.album ? '<br><span class="muted small">' + esc(np.album) + '</span>' : '') +
+              (room.queue_length ? '<br><span class="muted small">Queue ' + (room.queue_index + 1) + ' of ' + room.queue_length + '</span>' : '') +
+              '</div></div>'
+          : '<p><span class="muted">Nothing playing here.</span></p>') +
       '<div class="seek-row"><span>' + fmtTime(pos) + '</span>' +
       '<input type="range" min="0" max="1000" value="' + (dur > 0 ? Math.round((pos / dur) * 1000) : 0) + '" data-room-seek="' + esc(room.id) + '" data-duration="' + dur + '" aria-label="Seek in ' + esc(room.name || 'room') + '"' + (room.online && dur > 0 ? '' : ' disabled') + '>' +
       '<span>' + fmtTime(dur) + '</span></div>' +
@@ -1487,10 +1523,12 @@ function renderRooms() {
       (playing
         ? '<button type="button" class="btn small-btn btn-primary" data-room-pause="' + esc(room.id) + '">⏸ Pause</button>'
         : '<button type="button" class="btn small-btn btn-primary" data-room-resume="' + esc(room.id) + '">▶ Resume</button>') +
+      '<button type="button" class="btn small-btn" data-room-prev="' + esc(room.id) + '">⏮ Prev</button>' +
       '<button type="button" class="btn small-btn" data-room-next="' + esc(room.id) + '">⏭ Next</button>' +
       '<button type="button" class="btn small-btn" data-room-stop="' + esc(room.id) + '">⏹ Stop</button>' +
       '<button type="button" class="btn small-btn" data-room-queue-toggle="' + esc(room.id) + '">Queue</button>' +
       '<button type="button" class="btn small-btn" data-room-rename="' + esc(room.id) + '" data-room-name="' + esc(room.name || '') + '">Rename</button>' +
+      '<button type="button" class="btn small-btn btn-ghost" data-room-forget="' + esc(room.id) + '" data-room-name="' + esc(room.name || '') + '">Forget</button>' +
       '</div>' +
       '<div class="volume-row"><button type="button" class="icon-btn" data-room-mute="' + esc(room.id) + '" data-muted="' + (room.muted ? '1' : '0') + '" aria-label="Mute or unmute ' + esc(room.name || 'room') + '">' + (room.muted ? '🔇' : '🔊') + '</button>' +
       '<input type="range" min="0" max="100" value="' + esc(room.volume == null ? 50 : room.volume) + '" data-room-volume="' + esc(room.id) + '" aria-label="Volume in ' + esc(room.name || 'room') + '"></div>' +
@@ -1528,10 +1566,28 @@ function renderKirraRooms() {
         (sp.online ? '' : ' <span class="muted">(offline)</span>') + '</label>';
     }).join('');
     return '<article class="room-card"><div class="row space-between wrap"><h3>' + esc(room.name) +
-      '</h3><span class="badge ok">' + members.length + (members.length === 1 ? ' speaker' : ' speakers') + '</span></div>' +
+      (room.preset ? ' <span class="badge ok">★ Preset</span>' : '') +
+      '</h3><span class="badge ok">' + members.length + (members.length === 1 ? ' device' : ' devices') +
+      (room.online_count != null ? ' · ' + room.online_count + ' online' : '') + '</span></div>' +
+      '<p class="muted small">' + esc(syncLabel(room)) +
+      (room.coordinator ? ' · Coordinator: ' + esc(room.coordinator) : '') +
+      (room.joined && room.joined.length ? ' · In sync: ' + esc(room.joined.join(', ')) : '') +
+      (room.direct && room.direct.length ? ' · Same stream: ' + esc(room.direct.join(', ')) : '') +
+      (room.now_playing && room.now_playing.title ? '<br>▶ ' + esc(room.now_playing.title) +
+        (room.now_playing.artist ? ' — ' + esc(room.now_playing.artist) : '') : '') +
+      (room.queue_length ? '<br>Queue ' + (room.queue_index + 1) + ' of ' + room.queue_length : '') +
+      '</p>' +
       (checks || '<p class="muted small">Discover speakers first, then tick them into this room.</p>') +
       '<div class="row wrap">' +
       '<button type="button" class="btn small-btn btn-primary" data-kroom-play="' + room.id + '">▶ Group &amp; play current track</button>' +
+      '<button type="button" class="btn small-btn" data-kroom-apply="' + room.id + '">Apply preset (group only)</button>' +
+      '<button type="button" class="btn small-btn" data-kroom-preset="' + room.id + '" data-preset="' + (room.preset ? '1' : '0') + '">' +
+        (room.preset ? '★ Preset saved' : '☆ Save as preset') + '</button>' +
+      '<button type="button" class="btn small-btn" data-kroom-prev="' + room.id + '">⏮ Prev</button>' +
+      '<button type="button" class="btn small-btn" data-kroom-pause="' + room.id + '">⏸ Pause</button>' +
+      '<button type="button" class="btn small-btn" data-kroom-resume="' + room.id + '">▶ Resume</button>' +
+      '<button type="button" class="btn small-btn" data-kroom-next="' + room.id + '">⏭ Next</button>' +
+      '<button type="button" class="btn small-btn" data-kroom-stop="' + room.id + '">⏹ Stop</button>' +
       '<button type="button" class="btn small-btn" data-kroom-ungroup="' + room.id + '">Ungroup</button>' +
       '<button type="button" class="btn small-btn" data-kroom-rename="' + room.id + '" data-kroom-name="' + esc(room.name) + '">Rename room</button>' +
       '<button type="button" class="btn small-btn" data-kroom-delete="' + room.id + '">Delete room</button>' +
@@ -1569,12 +1625,21 @@ $('roomsList').addEventListener('click', function (e) {
     ['data-room-pause', 'pause', 'Paused.'],
     ['data-room-resume', 'resume', 'Playing.'],
     ['data-room-stop', 'stop', 'Stopped.'],
-    ['data-room-next', 'next', 'Skipped to next track.'],
+    ['data-room-next', 'next', 'Skipped to next.'],
+    ['data-room-prev', 'prev', 'Back to previous.'],
     ['data-room-takeover', 'takeover', 'You are now controlling this room.']
   ];
   for (var k = 0; k < map.length; k++) {
     var btn = e.target.closest('[' + map[k][0] + ']');
     if (btn) { castAction(btn.getAttribute(map[k][0]), map[k][1], {}, map[k][2]); return; }
+  }
+  var forget = e.target.closest('[data-room-forget]');
+  if (forget) {
+    if (window.confirm('Forget “' + forget.getAttribute('data-room-name') +
+        '”? It will be removed from KirraCast and your rooms. The device itself is not touched and can be discovered again.')) {
+      castAction(forget.getAttribute('data-room-forget'), 'forget', {}, 'Device forgotten.');
+    }
+    return;
   }
   var ren = e.target.closest('[data-room-rename]');
   if (ren) {
@@ -1640,7 +1705,7 @@ if (krList) {
     var cb = e.target.closest('[data-kroom-member]');
     if (cb) kirraRoomAction(cb.getAttribute('data-kroom-member'), 'members',
       { device_id: cb.value, add: cb.checked },
-      cb.checked ? 'Speaker added to the room.' : 'Speaker removed from the room.');
+      cb.checked ? 'Device added to the room.' : 'Device removed from the room.');
   });
   krList.addEventListener('click', function (e) {
     var play = e.target.closest('[data-kroom-play]');
@@ -1652,6 +1717,22 @@ if (krList) {
       }
       kirraRoomAction(play.getAttribute('data-kroom-play'), 'play',
         { track_id: item.track.id }, 'Playing in your room.');
+      return;
+    }
+    var transport = [['data-kroom-prev', 'prev'], ['data-kroom-next', 'next'],
+                     ['data-kroom-pause', 'pause'], ['data-kroom-resume', 'resume'],
+                     ['data-kroom-stop', 'stop']];
+    for (var t = 0; t < transport.length; t++) {
+      var tb = e.target.closest('[' + transport[t][0] + ']');
+      if (tb) { kirraRoomAction(tb.getAttribute(transport[t][0]), transport[t][1], {}); return; }
+    }
+    var apply = e.target.closest('[data-kroom-apply]');
+    if (apply) { kirraRoomAction(apply.getAttribute('data-kroom-apply'), 'apply', {}, 'Room grouped — ready to play.'); return; }
+    var preset = e.target.closest('[data-kroom-preset]');
+    if (preset) {
+      var on = preset.getAttribute('data-preset') !== '1';
+      kirraRoomAction(preset.getAttribute('data-kroom-preset'), 'preset',
+        { preset: on }, on ? 'Saved as a room preset.' : 'Preset removed.');
       return;
     }
     var ung = e.target.closest('[data-kroom-ungroup]');
@@ -1701,13 +1782,13 @@ $('roomsList').addEventListener('change', function (e) {
 });
 $('discoverBtn').addEventListener('click', function () {
   var done = busy($('discoverBtn'), 'Discovering…');
-  $('castStatus').textContent = 'Looking for speakers on your network… this can take a few seconds.';
+  $('castStatus').textContent = 'Looking for speakers and TVs on your network… this can take a few seconds.';
   api('/api/cast/discover', { method: 'POST', body: {} })
     .then(function (data) {
       return loadRooms().then(function () {
         var found = data && data.found != null ? data.found : state.rooms.length;
-        toast(found ? ('Found ' + found + (found === 1 ? ' speaker.' : ' speakers.'))
-                    : 'No speakers found. Work through the checklist below, or add one by address.', !found);
+        toast(found ? ('Found ' + found + (found === 1 ? ' device.' : ' devices.'))
+                    : 'No speakers or TVs found. Work through the network check below, or add one by address.', !found);
       });
     })
     .catch(function (err) { toast(err.message, true); $('castStatus').textContent = ''; })
@@ -1722,22 +1803,16 @@ $('manualAddForm').addEventListener('submit', function (e) {
   api('/api/cast/rooms/manual', { method: 'POST', body: { address: address } })
     .then(function () {
       $('manualAddress').value = '';
-      toast('Speaker added.');
+      toast('Device added.');
       return loadRooms();
     })
-    .catch(function (err) { toast('Could not add that speaker: ' + err.message + ' Check the address and that it is on the same network.', true); })
+    .catch(function (err) { toast('Could not add that device: ' + err.message, true); })
     .then(done);
 });
 
 /* ---------- Play on… picker ---------- */
 $('playOnBtn').addEventListener('click', function () {
-  var libraryItems = state.queue.filter(function (i) {
-    return i.kind === 'track' && !isVideo(i.track);
-  });
-  if (!libraryItems.length && state.queue.some(function (i) { return i.track && isVideo(i.track); })) {
-    toast('Speakers play audio only — video stays on this screen. Queue a music track to use Play on…', true);
-    return;
-  }
+  var libraryItems = state.queue.filter(function (i) { return i.kind === 'track'; });
   if (!libraryItems.length) {
     toast('Nothing to hand off yet. Queue a library track first — local files and open streams play in this app only.', true);
     return;
@@ -1747,15 +1822,17 @@ $('playOnBtn').addEventListener('click', function () {
              'Current queue (' + libraryItems.length + (libraryItems.length === 1 ? ' track' : ' tracks') + ')', start);
 });
 function openPlayOn(trackIds, title, startIndex) {
-  state.playOn = { trackIds: trackIds, title: title, startIndex: startIndex || 0 };
+  var first = trackCache[trackIds[0]];
+  state.playOn = { trackIds: trackIds, title: title, startIndex: startIndex || 0,
+                   video: !!(first && isVideo(first)) };
   $('playOnTitle').textContent = 'Play on…';
   $('playOnSubtitle').textContent = title;
   $('playOnModal').hidden = false;
   $('playOnList').innerHTML = '<p class="muted">Loading rooms…</p>';
   loadRooms(true).then(function () {
-    if (!state.rooms.length) {
-      $('playOnList').innerHTML = '<p class="muted">No speakers found yet.</p>' +
-        '<button type="button" class="btn btn-primary" id="playOnGoCast">Open KirraCast to discover speakers</button>';
+    if (!state.rooms.length && !(state.kirraRooms || []).length) {
+      $('playOnList').innerHTML = '<p class="muted">No speakers or TVs found yet.</p>' +
+        '<button type="button" class="btn btn-primary" id="playOnGoCast">Open KirraCast to discover devices</button>';
       $('playOnGoCast').addEventListener('click', function () {
         $('playOnModal').hidden = true;
         setArea('cast');
@@ -1763,14 +1840,29 @@ function openPlayOn(trackIds, title, startIndex) {
       return;
     }
     var single = trackIds.length === 1;
-    $('playOnList').innerHTML = state.rooms.map(function (room) {
+    var video = state.playOn.video;
+    var roomRows = (state.kirraRooms || []).filter(function (r) {
+      return (r.members || []).length;
+    }).map(function (room) {
+      return '<div class="track-row"><div class="track-main">' +
+        '<div class="track-title">🏠 ' + esc(room.name) + (room.preset ? ' ★' : '') + '</div>' +
+        '<div class="track-sub">Your room · ' + esc(syncLabel(room)) + '</div></div>' +
+        '<div class="track-actions">' +
+        '<button type="button" class="btn small-btn btn-primary" data-playon-kroom="' + esc(room.id) + '">▶ Play in room</button>' +
+        '</div></div>';
+    }).join('');
+    $('playOnList').innerHTML =
+      (video ? '<p class="muted small">Video plays on a TV. Speakers are audio-only and are shown greyed out.</p>' : '') +
+      roomRows + state.rooms.map(function (room) {
+      var blocked = video && !room.supports_video;
       return '<div class="track-row"><div class="track-main">' +
         '<div class="track-title">' + esc(room.name || 'Speaker') + '</div>' +
-        '<div class="track-sub">' + esc(room.model || '') + ' · ' + esc(roomStateLabel(room)) + '</div></div>' +
+        '<div class="track-sub">' + deviceKindLabel(room) + ' · ' + esc(room.model || '') + ' · ' + esc(roomStateLabel(room)) +
+        (blocked ? ' · audio only' : '') + '</div></div>' +
         '<div class="track-actions">' +
-        '<button type="button" class="btn small-btn btn-primary" data-playon-now="' + esc(room.id) + '">▶ Play here</button>' +
-        (single ? '<button type="button" class="btn small-btn" data-playon-next="' + esc(room.id) + '">Play next</button>' +
-                  '<button type="button" class="btn small-btn" data-playon-append="' + esc(room.id) + '">Add to end</button>' : '') +
+        '<button type="button" class="btn small-btn btn-primary" data-playon-now="' + esc(room.id) + '"' + (blocked ? ' disabled' : '') + '>▶ Play here</button>' +
+        (single ? '<button type="button" class="btn small-btn" data-playon-next="' + esc(room.id) + '"' + (blocked ? ' disabled' : '') + '>Play next</button>' +
+                  '<button type="button" class="btn small-btn" data-playon-append="' + esc(room.id) + '"' + (blocked ? ' disabled' : '') + '>Add to end</button>' : '') +
         '</div></div>';
     }).join('');
   });
@@ -1779,6 +1871,19 @@ $('playOnClose').addEventListener('click', function () { $('playOnModal').hidden
 $('playOnModal').addEventListener('click', function (e) { if (e.target === $('playOnModal')) $('playOnModal').hidden = true; });
 $('playOnList').addEventListener('click', function (e) {
   if (!state.playOn) return;
+  var kroom = e.target.closest('[data-playon-kroom]');
+  if (kroom) {
+    var kdone = busy(kroom, 'Sending…');
+    api('/api/cast/kirra-rooms/' + kroom.getAttribute('data-playon-kroom') + '/play', {
+      method: 'POST',
+      body: { track_ids: state.playOn.trackIds, start_index: state.playOn.startIndex || 0 }
+    }).then(function () {
+      toast('Playing in your room.');
+      $('playOnModal').hidden = true;
+      if (state.area === 'cast') loadRooms(true);
+    }).catch(function (err) { toast(err.message, true); }).then(kdone);
+    return;
+  }
   var now = e.target.closest('[data-playon-now]');
   var next = e.target.closest('[data-playon-next]');
   var append = e.target.closest('[data-playon-append]');

@@ -81,69 +81,71 @@ your own network. Online metadata lookup is off by default.
   up where you left off, including your place in the track where the
   browser allows it.
 
-## Play on speakers (KirraCast)
+## Play on speakers & TVs (KirraCast)
 
-1. Open the speakers view. Speakers and TVs on your network that accept
-   casting are discovered automatically and listed by room/name.
-2. Choose a speaker, then play something — or start playing first and then
-   choose where it should come out.
-3. Volume, pause, skip and stop control the speaker from the app.
-4. Some speakers accept only certain audio formats. If the optional FFmpeg
-   tool is installed, the suite quietly converts a track into a format the
-   speaker understands. Conversion can take a few seconds to start on
-   slower machines.
+1. Open **KirraCast** and tap **Discover speakers & TVs**. Devices on your
+   network that accept casting are listed as 🔊 Speaker or 📺 TV — the
+   suite asks each device what it can play, so a TV is recognised by the
+   video formats it advertises.
+2. Use **Play on…** on any track, movie, episode, detail page, playlist
+   or the current queue, then choose a room, speaker or TV. Music plays
+   anywhere; **video plays on a TV** — speakers are audio-only and are
+   greyed out for video rather than failing silently.
+3. Each device card shows artwork, title, artist/album, progress and
+   queue position, with pause, previous/next, seek, volume and mute.
+4. Some devices accept only certain formats. If FFmpeg is installed, the
+   suite quietly converts into a format the device understands.
+   Conversion can take a few seconds to start on slower machines.
+5. **Rename** remembers your name even after rediscovery (for Sonos it is
+   also set on the speaker itself). **Forget** removes a device you no
+   longer use. Remembered devices **reconnect automatically** when they
+   come back online.
 
-### Your own rooms
+Honest limits: KirraCast uses the standard local-network media-renderer
+protocol. It does not claim the proprietary phone-to-TV casting
+protocols — those are research-gated for a later phase.
+
+### Your own rooms & presets
 
 In KirraCast, **Your rooms** lets you create a room of your own (for
-example "Downstairs") and tick which speakers belong in it. **Group &
+example "Downstairs") and tick which speakers/TVs belong in it. **Group &
 play** joins Sonos speakers together so they play in true sync; other
-speakers receive the same stream directly. One volume slider controls
-the whole room, **Ungroup** splits speakers back to standalone, and you
-can rename or delete rooms any time. Each speaker card also has a
-**Rename** button — for Sonos the new name is set on the speaker
-itself, so no vendor app is needed for room setup.
+devices receive the same stream directly. Save a room as a **★ preset**
+and **Apply preset** regroups it any time without changing what is
+playing. Each room shows its sync state (playing together / grouped /
+not grouped / offline), its coordinator, and its queue, with group
+previous/next/pause/stop and one volume slider for the whole room.
+**Ungroup** splits speakers back to standalone.
 
-### No speakers found? Checklist
+### Network check & no devices found
 
-Work through these in order — one of them is almost always the answer:
+The **Network check** card at the top of KirraCast shows what is
+answering now, which remembered devices are offline, and whether the
+server can hear the local network. If nothing appears:
 
-- **Same network?** The server and the speakers must be on the same home
-  network. A speaker on the **guest Wi-Fi** is deliberately walled off and
-  will not be found. Move it to the main Wi-Fi.
-- **Network segments (VLANs)?** If your router separates devices into
-  segments, discovery announcements usually do not cross between them.
-  Put the server and speakers in the same segment, or ask whoever set the
-  network up about allowing discovery traffic between segments.
-- **Speaker awake and set up?** The speaker must be powered, finished its
-  own setup in its own app, and not in a deep sleep that ignores the
-  network. Play something on it once from its own app to wake it.
-- **Running in Docker?** Discovery needs the container to share the
-  computer's network ("host networking"). The supplied
-  `docker-compose.yml` already does this. If you wrote your own Docker
-  setup with ordinary port mapping, discovery will not work — switch to
-  host networking, or add speakers manually by address (below).
-- **Firewall?** If the server machine runs a strict firewall, allow the
-  suite's port (8771) and local-network discovery traffic.
-- **Give it a minute, then refresh.** Discovery announcements are periodic;
-  a speaker that just joined the network can take a short while to appear.
+- **Same network?** The server and devices must be on the same home
+  network. Guest Wi-Fi is deliberately walled off.
+- **Network segments (VLANs)?** Discovery announcements usually do not
+  cross between segments without a reflector/repeater on the router.
+  Adding by address (below) can still work across segments.
+- **TV awake?** Many TVs only announce themselves while on, and some
+  need network media sharing / DLNA enabled in network settings.
+- **Running in Docker?** Discovery needs host networking; the supplied
+  `docker-compose.yml` already does this.
+- **AP/client isolation** on the router stops devices seeing each other.
 
-### Add a speaker manually by address
+### Add a device manually by address
 
-If discovery cannot see a speaker (different segment, Docker without host
-networking, unusual router), you can add it by hand: choose **Add speaker
-manually** and enter the speaker's network address (its IP address, which
-your router's device list will show). The suite will try to talk to it
-directly. Manual add cannot fix a speaker that is unreachable or that does
-not accept casting at all — it only skips the discovery step.
+If discovery cannot see a speaker or TV, enter its IP address (your
+router's device list shows it) under **Add a speaker or TV by address**.
+Manual add skips discovery only — it cannot fix a device that is
+unreachable or does not accept casting.
 
 ### "Controlled elsewhere" and taking over
 
-Sometimes a speaker is already being controlled by someone else's phone or
-app. The suite will tell you it is **controlled elsewhere** rather than
-fighting silently. If it is your speaker and you want control, choose
-**Take over** — playback control moves to you. Be polite in a shared house:
-taking over stops whatever the other person was doing with that speaker.
+If someone else's app is controlling a device, KirraCast says
+**controlled elsewhere** rather than fighting silently. **Take over**
+moves control to you — be polite in a shared house.
 
 ## Keyboard shortcuts
 

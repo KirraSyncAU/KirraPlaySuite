@@ -20,7 +20,7 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 APP_NAME = "KirraPlay Suite"
 AUDIO_EXTS = {".mp3", ".flac", ".ogg", ".oga", ".wav", ".m4a", ".aac", ".opus"}
 VIDEO_EXTS = {".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".wmv",
@@ -91,9 +91,12 @@ CREATE TABLE IF NOT EXISTS devices(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, model TEXT DEFAULT '',
   description_url TEXT NOT NULL, avtransport_url TEXT DEFAULT '',
   rendering_url TEXT DEFAULT '', last_seen INTEGER DEFAULT 0,
-  manual INTEGER DEFAULT 0);
+  manual INTEGER DEFAULT 0, kind TEXT DEFAULT 'speaker',
+  manufacturer TEXT DEFAULT '', connection_url TEXT DEFAULT '',
+  sink_protocols TEXT DEFAULT '', custom_name TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS kirra_rooms(
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL);
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL,
+  preset INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS kirra_room_members(
   room_id INTEGER NOT NULL, device_id TEXT NOT NULL,
   PRIMARY KEY(room_id, device_id));
@@ -133,6 +136,17 @@ def init_db():
                          ("art_path", "TEXT DEFAULT ''")):
             if col not in cols:
                 c.execute("ALTER TABLE tracks ADD COLUMN %s %s" % (col, ddl))
+        dev_cols = {r[1] for r in c.execute("PRAGMA table_info(devices)")}
+        for col, ddl in (("kind", "TEXT DEFAULT 'speaker'"),
+                         ("manufacturer", "TEXT DEFAULT ''"),
+                         ("connection_url", "TEXT DEFAULT ''"),
+                         ("sink_protocols", "TEXT DEFAULT ''"),
+                         ("custom_name", "TEXT DEFAULT ''")):
+            if col not in dev_cols:
+                c.execute("ALTER TABLE devices ADD COLUMN %s %s" % (col, ddl))
+        room_cols = {r[1] for r in c.execute("PRAGMA table_info(kirra_rooms)")}
+        if "preset" not in room_cols:
+            c.execute("ALTER TABLE kirra_rooms ADD COLUMN preset INTEGER DEFAULT 0")
         row = c.execute("SELECT value FROM settings WHERE key='stream_secret'").fetchone()
         if not row:
             c.execute("INSERT INTO settings VALUES('stream_secret',?)",
@@ -902,6 +916,45 @@ def import_m3u(user_id, name, content):
 NS = {"u": "urn:schemas-upnp-org:device-1-0"}
 AVT = "urn:schemas-upnp-org:service:AVTransport:1"
 RCS = "urn:schemas-upnp-org:service:RenderingControl:1"
+CMS = "urn:schemas-upnp-org:service:ConnectionManager:1"
+
+_TV_HINTS = ("tv", "television", "display panel", "projector", "oled",
+             "qled", "led tv", "smart tv", "android tv", "google tv",
+             "fire tv", "roku tv", "bravia", "webos", "tizen", "vidaa")
+
+def classify_device(name="", model="", manufacturer="", device_type="",
+                    sink_protocols=""):
+    """TV vs speaker. Strongest signal first: what the device says it can
+    play (ConnectionManager sink protocols), then its UPnP device type,
+    then plain words in its name/model. Internal hints only — the UI
+    just says TV or Speaker, never a competitor brand."""
+    sink = (sink_protocols or "").lower()
+    if "video/" in sink:
+        return "tv"
+    dtype = (device_type or "").lower()
+    if ":tv:" in dtype or dtype.endswith(":tv") or "television" in dtype:
+        return "tv"
+    text = " %s %s %s " % ((name or "").lower(), (model or "").lower(),
+                           (manufacturer or "").lower())
+    if any(" %s " % h in text or " %s" % h in text for h in _TV_HINTS):
+        return "tv"
+    if sink and "audio/" in sink and "video/" not in sink:
+        return "speaker"
+    return "speaker"
+
+def device_kind(dev):
+    return dev.get("kind") or classify_device(
+        dev.get("name"), dev.get("model"), dev.get("manufacturer"),
+        "", dev.get("sink_protocols"))
+
+def device_supports_video(dev):
+    sink = (dev.get("sink_protocols") or "").lower()
+    if sink:
+        return "video/" in sink
+    return device_kind(dev) == "tv"
+
+def display_name(dev):
+    return dev.get("custom_name") or dev.get("name") or "Speaker"
 
 def _xml_text(el, tag):
     child = el.find("u:" + tag, NS)
@@ -923,40 +976,84 @@ def parse_device_description(xml_bytes, base_url):
                     services[stype] = urllib.parse.urljoin(base_url, control)
         avt = next((u for t, u in services.items() if t.startswith(AVT)), "")
         rcs = next((u for t, u in services.items() if t.startswith(RCS)), "")
+        cms = next((u for t, u in services.items() if t.startswith(CMS)), "")
         if avt:
+            name = _xml_text(device, "friendlyName") or "Speaker"
+            model = _xml_text(device, "modelName")
+            maker = _xml_text(device, "manufacturer")
             found.append({
                 "id": _xml_text(device, "UDN") or base_url,
-                "name": _xml_text(device, "friendlyName") or "Speaker",
-                "model": _xml_text(device, "modelName"),
+                "name": name,
+                "model": model,
+                "manufacturer": maker,
+                "device_type": _xml_text(device, "deviceType"),
+                "kind": classify_device(
+                    name, model, maker, _xml_text(device, "deviceType")),
                 "description_url": base_url,
                 "avtransport_url": avt,
                 "rendering_url": rcs,
+                "connection_url": cms,
+                "sink_protocols": "",
             })
     return found
 
 def fetch_description(url, timeout=5):
     req = urllib.request.Request(url, headers={"User-Agent": "KirraCast/0.1"})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return parse_device_description(r.read(), url)
+        devices = parse_device_description(r.read(), url)
+    for dev in devices:
+        enrich_protocols(dev, timeout=min(timeout, 3))
+    return devices
+
+def enrich_protocols(dev, timeout=3):
+    """Ask the renderer what it can play (ConnectionManager
+    GetProtocolInfo). A TV advertises video/* sink protocols; a speaker
+    advertises audio only. Best-effort: silence keeps the name-based
+    classification."""
+    if not dev.get("connection_url"):
+        return dev
+    try:
+        values = _soap_values(soap_call(
+            dev["connection_url"], CMS, "GetProtocolInfo", {}, timeout=timeout))
+        sink = values.get("Sink", "")
+        if sink:
+            dev["sink_protocols"] = sink
+            dev["kind"] = classify_device(
+                dev.get("name"), dev.get("model"), dev.get("manufacturer"),
+                dev.get("device_type"), sink)
+    except Exception:
+        pass
+    return dev
 
 def remember_device(dev, manual=False):
     with _db_lock, db() as c:
         c.execute(
             "INSERT INTO devices(id,name,model,description_url,avtransport_url,"
-            "rendering_url,last_seen,manual) VALUES(?,?,?,?,?,?,?,?)"
+            "rendering_url,last_seen,manual,kind,manufacturer,connection_url,"
+            "sink_protocols) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)"
             " ON CONFLICT(id) DO UPDATE SET name=?,model=?,description_url=?,"
             "avtransport_url=?,rendering_url=?,last_seen=?,"
-            "manual=MAX(manual,?)",
+            "manual=MAX(manual,?),kind=?,manufacturer=?,connection_url=?,"
+            "sink_protocols=CASE WHEN excluded.sink_protocols<>''"
+            " THEN excluded.sink_protocols ELSE sink_protocols END",
             (dev["id"], dev["name"], dev.get("model", ""), dev["description_url"],
              dev["avtransport_url"], dev.get("rendering_url", ""),
              int(time.time()), 1 if manual else 0,
+             dev.get("kind") or classify_device(dev.get("name"), dev.get("model")),
+             dev.get("manufacturer", ""), dev.get("connection_url", ""),
+             dev.get("sink_protocols", ""),
              dev["name"], dev.get("model", ""), dev["description_url"],
              dev["avtransport_url"], dev.get("rendering_url", ""),
-             int(time.time()), 1 if manual else 0))
+             int(time.time()), 1 if manual else 0,
+             dev.get("kind") or classify_device(dev.get("name"), dev.get("model")),
+             dev.get("manufacturer", ""), dev.get("connection_url", "")))
 
 def ssdp_discover(timeout=3.0):
     """M-SEARCH for media renderers; returns list of device dicts."""
-    targets = ["urn:schemas-upnp-org:device:MediaRenderer:1", "ssdp:all"]
+    targets = ["urn:schemas-upnp-org:device:MediaRenderer:1",
+               "urn:schemas-upnp-org:device:MediaRenderer:2",
+               "urn:schemas-upnp-org:device:MediaRenderer:3",
+               "urn:schemas-upnp-org:device:TV:1", "ssdp:all"]
     locations = set()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1038,22 +1135,49 @@ def _seconds_to_hms(seconds):
     seconds = max(0, int(seconds))
     return "%d:%02d:%02d" % (seconds // 3600, (seconds % 3600) // 60, seconds % 60)
 
-def didl_metadata(track, uri, mime):
+def didl_metadata(track, uri, mime, art_uri=""):
     title = _xml_escape(track.get("title") or "Track")
-    artist = _xml_escape(track.get("artist") or "")
-    album = _xml_escape(track.get("album") or "")
+    artist = _xml_escape(track.get("artist") or track.get("show") or "")
+    album = _xml_escape(track.get("album") or track.get("show") or "")
     dur = _seconds_to_hms(track.get("duration") or 0)
+    video = (track.get("media_type") or "audio") == "video"
+    cls = ("object.item.videoItem.movie" if video
+           else "object.item.audioItem.musicTrack")
+    art = ("<upnp:albumArtURI>%s</upnp:albumArtURI>" % _xml_escape(art_uri)
+           if art_uri else "")
     return ('<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"'
             ' xmlns:dc="http://purl.org/dc/elements/1.1/"'
             ' xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
             '<item id="kirra-%s" parentID="0" restricted="1">'
             '<dc:title>%s</dc:title><dc:creator>%s</dc:creator>'
-            '<upnp:artist>%s</upnp:artist><upnp:album>%s</upnp:album>'
-            '<upnp:class>object.item.audioItem.musicTrack</upnp:class>'
+            '<upnp:artist>%s</upnp:artist><upnp:album>%s</upnp:album>%s'
+            '<upnp:class>%s</upnp:class>'
             '<res protocolInfo="http-get:*:%s:*" duration="%s">%s</res>'
             '</item></DIDL-Lite>'
-            % (track.get("id", 0), title, artist, artist, album, mime, dur,
-               _xml_escape(uri)))
+            % (track.get("id", 0), title, artist, artist, album, art, cls,
+               mime, dur, _xml_escape(uri)))
+
+def parse_didl(meta):
+    """Pull title/artist/album/art out of a renderer's TrackMetaData."""
+    out = {"title": "", "artist": "", "album": "", "art_url": ""}
+    if not meta:
+        return out
+    for key, tag in (("title", "dc:title"), ("artist", "upnp:artist"),
+                     ("album", "upnp:album"),
+                     ("art_url", "upnp:albumArtURI")):
+        m = re.search(r"<%s[^>]*>([^<]+)</%s>" % (tag, tag), meta)
+        if m:
+            out[key] = _xml_unescape(m.group(1).strip())
+    if not out["artist"]:
+        m = re.search(r"<dc:creator[^>]*>([^<]+)</dc:creator>", meta)
+        if m:
+            out["artist"] = _xml_unescape(m.group(1).strip())
+    return out
+
+def _xml_unescape(text):
+    return (text.replace("&lt;", "<").replace("&gt;", ">")
+            .replace("&quot;", '"').replace("&apos;", "'")
+            .replace("&amp;", "&"))
 
 # Room runtime state: queues + ownership. Ownership rule (Ashi's check):
 # if the track changes externally we mark "controlled elsewhere" and stop
@@ -1088,12 +1212,56 @@ def sonos_uuid(dev):
 def kirra_rooms():
     with db() as c:
         rooms = [dict(r) for r in c.execute(
-            "SELECT * FROM kirra_rooms ORDER BY name")]
+            "SELECT * FROM kirra_rooms ORDER BY preset DESC, name")]
         for room in rooms:
             room["members"] = [r[0] for r in c.execute(
                 "SELECT device_id FROM kirra_room_members WHERE room_id=?",
                 (room["id"],))]
+            room["preset"] = bool(room.get("preset"))
     return rooms
+
+# Group runtime state per Kirra room: who coordinates, who joined in
+# sync, who got the stream directly — shown as the sync state display.
+_group_state = {}
+
+def kirra_rooms_enriched(polled=None):
+    """Rooms plus live sync state for the UI: coordinator, joined/direct
+    members, online count, queue position, now playing."""
+    polled = {r["id"]: r for r in (polled or [])}
+    out = []
+    for room in kirra_rooms():
+        gs = _group_state.get(room["id"], {})
+        members = [polled.get(mid) or {"id": mid, "name": mid,
+                                       "online": False}
+                   for mid in room["members"]]
+        online = [m for m in members if m.get("online")]
+        coord = polled.get(gs.get("coordinator") or "")
+        st = room_state(gs["coordinator"]) if gs.get("coordinator") else {}
+        if not members:
+            sync = "empty"
+        elif not online:
+            sync = "offline"
+        elif gs.get("coordinator") and coord and coord.get("state") == "playing":
+            sync = "playing-together" if len(online) > 1 else "playing"
+        elif gs.get("coordinator"):
+            sync = "grouped"
+        else:
+            sync = "not-grouped"
+        room = dict(room)
+        room.update({
+            "member_names": [m.get("name") for m in members],
+            "online_count": len(online),
+            "coordinator": coord.get("name") if coord else None,
+            "joined": gs.get("joined", []),
+            "direct": gs.get("direct", []),
+            "sync_state": sync,
+            "queue_length": len(st.get("queue") or []),
+            "queue_index": st.get("index", -1),
+            "now_playing": coord.get("now_playing") if coord else None,
+            "state": coord.get("state") if coord else None,
+        })
+        out.append(room)
+    return out
 
 def group_join(coordinator, member):
     """Join a Sonos speaker to the coordinator's group (x-rincon)."""
@@ -1125,9 +1293,41 @@ def rename_speaker(dev, name):
         except Exception:
             pass
     with _db_lock, db() as c:
-        c.execute("UPDATE devices SET name=? WHERE id=?", (name, dev["id"]))
+        c.execute("UPDATE devices SET custom_name=? WHERE id=?",
+                  (name, dev["id"]))
     room_state(dev["id"])["cache"] = None
     return accepted
+
+def forget_device(device_id):
+    """Forget a remembered device: removes it and any room membership.
+    The device itself is untouched and can be discovered again."""
+    with _db_lock, db() as c:
+        c.execute("DELETE FROM kirra_room_members WHERE device_id=?",
+                  (device_id,))
+        cur = c.execute("DELETE FROM devices WHERE id=?", (device_id,))
+    _rooms.pop(device_id, None)
+    return cur.rowcount > 0
+
+_reconnect_attempts = {}
+
+def reconnect_device(dev):
+    """Remembered-device auto-reconnect: re-read the description at the
+    last known address and repair control URLs (device rebooted, port
+    changed). Throttled so an offline device is not hammered."""
+    now = time.time()
+    if now - _reconnect_attempts.get(dev["id"], 0) < 30:
+        return None
+    _reconnect_attempts[dev["id"]] = now
+    try:
+        found = fetch_description(dev["description_url"], timeout=2)
+    except Exception:
+        return None
+    for fresh in found:
+        if fresh["id"] == dev["id"] or len(found) == 1:
+            fresh["id"] = dev["id"]
+            remember_device(fresh, manual=bool(dev.get("manual")))
+            return get_device(dev["id"])
+    return None
 
 def poll_room(dev, timeout=2):
     """Live state from the speaker; detects external control.
@@ -1140,10 +1340,16 @@ def poll_room(dev, timeout=2):
     ttl = 2 if (st["cache"] or {}).get("online") else 15
     if st["cache"] and now - st["last_poll"] < ttl:
         return st["cache"]
-    info = {"id": dev["id"], "name": dev["name"], "model": dev.get("model", ""),
+    info = {"id": dev["id"], "name": display_name(dev),
+            "device_name": dev["name"], "model": dev.get("model", ""),
+            "manufacturer": dev.get("manufacturer", ""),
+            "kind": device_kind(dev),
+            "supports_video": device_supports_video(dev),
             "online": False, "last_seen": dev.get("last_seen", 0),
             "state": "offline", "volume": None, "muted": False,
             "now_playing": None, "position": 0, "duration": 0,
+            "progress_pct": 0,
+            "queue_length": len(st["queue"]), "queue_index": st["index"],
             "controlled_elsewhere": st["controlled_elsewhere"],
             "is_sonos": is_sonos(dev)}
     try:
@@ -1159,13 +1365,35 @@ def poll_room(dev, timeout=2):
         uri = position.get("TrackURI", "")
         info["position"] = _hms_to_seconds(position.get("RelTime", "0:00:00"))
         info["duration"] = _hms_to_seconds(position.get("TrackDuration", "0:00:00"))
-        meta_title = ""
-        meta = position.get("TrackMetaData", "")
-        m = re.search(r"<dc:title>([^<]+)</dc:title>", meta or "")
-        if m:
-            meta_title = m.group(1)
+        if info["duration"] > 0:
+            info["progress_pct"] = round(
+                100 * min(info["position"], info["duration"])
+                / info["duration"], 1)
+        meta = parse_didl(position.get("TrackMetaData", ""))
         if uri:
-            info["now_playing"] = {"title": meta_title, "artist": "", "uri": uri}
+            np = {"title": meta["title"], "artist": meta["artist"],
+                  "album": meta["album"], "art_url": meta["art_url"],
+                  "uri": uri, "media_type": "audio", "track_id": None}
+            # Our own stream: enrich from the library (art/title/artist).
+            m = re.search(r"/stream/(\d+)", uri)
+            if m:
+                track = get_track(int(m.group(1)))
+                if track:
+                    np.update({
+                        "title": track.get("title") or np["title"],
+                        "artist": track.get("artist") or track.get("show")
+                        or np["artist"],
+                        "album": track.get("album") or track.get("show")
+                        or np["album"],
+                        "media_type": track.get("media_type") or "audio",
+                        "track_id": track["id"],
+                        "art_url": ("/api/tracks/%s/art" % track["id"]
+                                    if track.get("art_path") else
+                                    "/api/tracks/%s/thumb" % track["id"]
+                                    if (track.get("media_type") == "video")
+                                    else np["art_url"]),
+                    })
+            info["now_playing"] = np
         # Queue ownership: someone else changed what is playing.
         if st["owner"] and st["expected_uri"] and uri and \
                 uri != st["expected_uri"] and info["state"] in ("playing", "paused"):
@@ -1187,7 +1415,13 @@ def poll_room(dev, timeout=2):
             c.execute("UPDATE devices SET last_seen=? WHERE id=?",
                       (int(now), dev["id"]))
     except Exception:
-        pass
+        # Remembered device not answering: try to repair its control
+        # URLs from its description (auto-reconnect), then poll once.
+        fresh = reconnect_device(dev)
+        if fresh and fresh.get("avtransport_url") != dev.get("avtransport_url"):
+            st["cache"] = None
+            st["last_poll"] = 0
+            return poll_room(fresh, timeout=timeout)
     st["cache"] = info
     st["last_poll"] = now
     return info
@@ -1202,19 +1436,29 @@ def poll_rooms(devices):
         return list(ex.map(poll_room, devices))
 
 def cast_play(dev, track, base_url, user_id):
-    """Point the speaker at a signed stream URL and press play.
-    Speakers are audio-only here: video hand-off is refused plainly
-    rather than pretending a speaker can show picture."""
-    if (track.get("media_type") or "audio") == "video":
+    """Point the renderer at a signed stream URL and press play.
+    Speakers are audio-only: video to a speaker is refused plainly.
+    TVs (DLNA renderers advertising video) get video + audio."""
+    video = (track.get("media_type") or "audio") == "video"
+    if video and not device_supports_video(dev):
         raise ValueError(
-            "Speakers play audio only — video stays in KirraPlay on this "
-            "screen. Pick a music track to play on a speaker.")
+            "Speakers play audio only — video needs a TV. Pick a TV in "
+            "the list, or play the video in KirraPlay on this screen.")
     transcode = needs_transcode(track) and bool(ffmpeg_path())
     uri = stream_url(base_url, track["id"], transcode)
-    mime = "audio/mpeg" if transcode else MIME.get(track.get("format"), "audio/mpeg")
+    if transcode:
+        mime = "video/mp4" if video else "audio/mpeg"
+    else:
+        mime = MIME.get(track.get("format"),
+                        "video/mp4" if video else "audio/mpeg")
+    art_uri = ""
+    if track.get("art_path") or video:
+        exp, sig = sign_stream(track["id"], False)
+        art_uri = "%s/cast-art/%s?exp=%s&sig=%s" % (
+            base_url.rstrip("/"), track["id"], exp, sig)
     soap_call(dev["avtransport_url"], AVT, "SetAVTransportURI", {
         "InstanceID": 0, "CurrentURI": uri,
-        "CurrentURIMetaData": didl_metadata(track, uri, mime)})
+        "CurrentURIMetaData": didl_metadata(track, uri, mime, art_uri)})
     soap_call(dev["avtransport_url"], AVT, "Play",
               {"InstanceID": 0, "Speed": 1})
     st = room_state(dev["id"])
@@ -1229,6 +1473,57 @@ def cast_play(dev, track, base_url, user_id):
                   (user_id, track["id"], 0, track.get("duration") or 0,
                    int(time.time()), int(time.time())))
     return uri
+
+def cast_diagnostics(rooms):
+    """Plain-words checks for the KirraCast page: what we can see, what
+    is remembered but offline, and the usual network traps."""
+    online = [r for r in rooms if r.get("online")]
+    offline = [r for r in rooms if not r.get("online")]
+    tvs = [r for r in online if r.get("kind") == "tv"]
+    checks = []
+    checks.append({
+        "ok": bool(online),
+        "label": "Devices answering now",
+        "detail": ("%d online (%d TV, %d speaker)" % (
+            len(online), len(tvs), len(online) - len(tvs))) if online
+        else "Nothing is answering discovery right now."})
+    if offline:
+        checks.append({
+            "ok": False,
+            "label": "Remembered but offline",
+            "detail": ", ".join(
+                "%s (last seen %s)" % (
+                    r["name"],
+                    time.strftime("%d %b %H:%M",
+                                  time.localtime(r.get("last_seen") or 0)))
+                for r in offline)
+            + ". They reconnect automatically when they come back; "
+              "Forget removes one for good."})
+    in_docker = os.path.exists("/.dockerenv")
+    checks.append({
+        "ok": not in_docker,
+        "label": "Server networking",
+        "detail": ("Running in Docker — the container needs host "
+                   "networking to hear speakers/TVs announcing "
+                   "themselves (the included docker-compose sets this)."
+                   if in_docker else
+                   "Running directly on this machine, so discovery can "
+                   "hear the local network.")})
+    hints = list(NO_SPEAKERS_DIAGNOSTICS)
+    hints.append(
+        "TVs: switch the TV on and make sure its network/media-sharing "
+        "setting is enabled — many TVs only announce themselves while "
+        "awake, and some need 'media renderer' or 'DLNA' turned on in "
+        "network settings.")
+    hints.append(
+        "Different network sections (VLANs) and mesh/guest Wi-Fi are "
+        "the usual reason a TV or speaker never appears: discovery "
+        "announcements do not cross between sections without a "
+        "reflector/repeater on the router. Adding by address below "
+        "works across sections when routing allows it.")
+    return {"checks": checks, "hints": hints,
+            "online": len(online), "offline": len(offline),
+            "tvs": len(tvs)}
 
 NO_SPEAKERS_DIAGNOSTICS = [
     "Speakers and this server must be on the same home network. "
@@ -1325,6 +1620,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path.startswith("/stream/"):
                 return self.handle_stream(path, qs)
+            if path.startswith("/cast-art/"):
+                return self.handle_cast_art(path, qs)
             if path == "/auth/oidc/login":
                 return self.oidc_login()
             if path == "/auth/oidc/callback":
@@ -1399,6 +1696,22 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     # streaming -----------------------------------------------------------
+    def handle_cast_art(self, path, qs):
+        """Signed artwork for TVs/speakers (they cannot log in)."""
+        try:
+            track_id = int(path.rsplit("/", 1)[1])
+        except ValueError:
+            return self.send_error_json(404, "Not found")
+        if not verify_stream(track_id, qs.get("exp", [""])[0],
+                             qs.get("sig", [""])[0], False):
+            return self.send_error_json(403, "This artwork link has expired")
+        track = get_track(track_id)
+        if not track:
+            return self.send_error_json(404, "Not found")
+        if track.get("art_path"):
+            return self.api_art(track_id)
+        return self.api_thumb(track_id)
+
     def handle_stream(self, path, qs):
         try:
             track_id = int(path.rsplit("/", 1)[1])
@@ -1701,10 +2014,13 @@ class Handler(BaseHTTPRequestHandler):
                 for r in rows])
         if path == "/api/cast/rooms":
             rooms = poll_rooms(known_devices())
+            diag = cast_diagnostics(rooms)
             diagnostics = [] if any(r["online"] for r in rooms) \
-                else NO_SPEAKERS_DIAGNOSTICS
-            return self.send_json({"rooms": rooms, "diagnostics": diagnostics,
-                                   "kirra_rooms": kirra_rooms()})
+                else diag["hints"]
+            return self.send_json({
+                "rooms": rooms, "diagnostics": diagnostics,
+                "diagnostics_detail": diag,
+                "kirra_rooms": kirra_rooms_enriched(rooms)})
         m = re.match(r"^/api/cast/rooms/(.+)/queue$", path)
         if m:
             dev = get_device(urllib.parse.unquote(m.group(1)))
@@ -2299,7 +2615,11 @@ class Handler(BaseHTTPRequestHandler):
             for dev in found:
                 remember_device(dev)
             audit(user["username"], "cast_discover", str(len(found)))
-            return self.send_json({"found": len(found)})
+            return self.send_json({
+                "found": len(found),
+                "devices": [{"name": display_name(d),
+                             "kind": d.get("kind", "speaker"),
+                             "model": d.get("model", "")} for d in found]})
         if path == "/api/cast/rooms/manual":
             return self.api_cast_manual(body)
         if path == "/api/cast/kirra-rooms":
@@ -2313,9 +2633,10 @@ class Handler(BaseHTTPRequestHandler):
                 room_id = cur.lastrowid
             audit(user["username"], "kirra_room_create", name)
             return self.send_json({"ok": True, "id": room_id,
-                                   "kirra_rooms": kirra_rooms()})
+                                   "kirra_rooms": kirra_rooms_enriched()})
         m = re.match(r"^/api/cast/kirra-rooms/(\d+)/(members|play|ungroup|"
-                     r"volume|delete|rename)$", path)
+                     r"volume|delete|rename|preset|apply|next|prev|pause|"
+                     r"resume|stop)$", path)
         if m:
             return self.api_kirra_room(user, int(m.group(1)), m.group(2), body)
         m = re.match(r"^/api/cast/rooms/(.+)/rename$", path)
@@ -2331,7 +2652,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json({"ok": True, "speaker_updated": accepted,
                                    "room": poll_room(get_device(dev["id"]))})
         m = re.match(r"^/api/cast/rooms/(.+)/(play|pause|resume|stop|next|"
-                     r"seek|volume|mute|takeover|queue)$", path)
+                     r"prev|seek|volume|mute|takeover|queue|forget)$", path)
         if m:
             return self.api_cast_action(user, urllib.parse.unquote(m.group(1)),
                                         m.group(2), body)
@@ -2377,6 +2698,39 @@ class Handler(BaseHTTPRequestHandler):
                             "InstanceID": 0, "Channel": "Master",
                             "DesiredVolume": volume})
                         room_state(dev["id"])["cache"] = None
+            elif action == "preset":
+                with _db_lock, db() as c:
+                    c.execute("UPDATE kirra_rooms SET preset=? WHERE id=?",
+                              (1 if body.get("preset", True) else 0, room_id))
+            elif action == "apply":
+                if not members:
+                    return self.send_error_json(
+                        400, "Add at least one speaker or TV to this room first")
+                coordinator = members[0]
+                joined, direct = [], []
+                for dev in members[1:]:
+                    if is_sonos(dev) and is_sonos(coordinator):
+                        group_join(coordinator, dev)
+                        joined.append(display_name(dev))
+                    else:
+                        direct.append(display_name(dev))
+                _group_state[room_id] = {
+                    "coordinator": coordinator["id"], "joined": joined,
+                    "direct": direct, "at": int(time.time())}
+                audit(user["username"], "kirra_room_apply", room["name"])
+                return self.send_json({
+                    "ok": True, "coordinator": display_name(coordinator),
+                    "joined": joined, "direct": direct,
+                    "kirra_rooms": kirra_rooms_enriched(
+                        poll_rooms(known_devices()))})
+            elif action in ("next", "prev", "pause", "resume", "stop"):
+                gs = _group_state.get(room_id, {})
+                coord_id = gs.get("coordinator") or (
+                    members[0]["id"] if members else None)
+                if not coord_id:
+                    return self.send_error_json(
+                        400, "Add at least one speaker or TV to this room first")
+                return self.api_cast_action(user, coord_id, action, body)
             elif action == "ungroup":
                 for dev in members:
                     if is_sonos(dev):
@@ -2384,6 +2738,7 @@ class Handler(BaseHTTPRequestHandler):
                             group_leave(dev)
                         except Exception:
                             pass
+                _group_state.pop(room_id, None)
             elif action == "play":
                 if not members:
                     return self.send_error_json(
@@ -2416,17 +2771,23 @@ class Handler(BaseHTTPRequestHandler):
                         dev["description_url"]).hostname or ""
                     cast_play(dev, get_track(track_ids[index]),
                               self.public_base(toward_host=dhost), user["id"])
+                _group_state[room_id] = {
+                    "coordinator": coordinator["id"], "joined": joined,
+                    "direct": [display_name(d) for d in direct],
+                    "at": int(time.time())}
                 audit(user["username"], "kirra_room_play", room["name"])
                 return self.send_json({
-                    "ok": True, "coordinator": coordinator["name"],
+                    "ok": True, "coordinator": display_name(coordinator),
                     "joined": joined,
-                    "direct": [d["name"] for d in direct],
-                    "kirra_rooms": kirra_rooms()})
+                    "direct": [display_name(d) for d in direct],
+                    "kirra_rooms": kirra_rooms_enriched(
+                        poll_rooms(known_devices()))})
         except Exception as exc:
             return self.send_error_json(
                 502, "A speaker in this room did not answer (%s)." % exc)
         audit(user["username"], "kirra_room_" + action, room["name"])
-        return self.send_json({"ok": True, "kirra_rooms": kirra_rooms()})
+        return self.send_json({"ok": True, "kirra_rooms": kirra_rooms_enriched(
+            poll_rooms(known_devices()))})
 
     def api_cast_manual(self, body):
         address = (body.get("address") or "").strip()
@@ -2436,7 +2797,10 @@ class Handler(BaseHTTPRequestHandler):
             "http://%s:1400/xml/device_description.xml" % address,
             "http://%s/description.xml" % address,
             "http://%s:49152/description.xml" % address,
-            "http://%s:7676/description.xml" % address]
+            "http://%s:7676/description.xml" % address,
+            "http://%s:9197/dmr" % address,
+            "http://%s:8080/description.xml" % address,
+            "http://%s:55000/description.xml" % address]
         for url in candidates:
             try:
                 devices = fetch_description(url)
@@ -2445,12 +2809,16 @@ class Handler(BaseHTTPRequestHandler):
             if devices:
                 for dev in devices:
                     remember_device(dev, manual=True)
-                return self.send_json({"found": len(devices),
-                                       "rooms": [d["name"] for d in devices]})
+                return self.send_json({
+                    "found": len(devices),
+                    "rooms": [d["name"] for d in devices],
+                    "devices": [{"name": d["name"],
+                                 "kind": d.get("kind", "speaker")}
+                                for d in devices]})
         return self.send_error_json(
-            404, "No speaker answered at that address. Check the address in "
-                 "your router's device list, and that the speaker is on "
-                 "the same network.")
+            404, "No speaker or TV answered at that address. Check the "
+                 "address in your router's device list, that the device "
+                 "is awake, and that it is on the same network.")
 
     def api_cast_action(self, user, device_id, action, body):
         dev = get_device(device_id)
@@ -2484,6 +2852,17 @@ class Handler(BaseHTTPRequestHandler):
                 st["index"] += 1
                 cast_play(dev, get_track(st["queue"][st["index"]]),
                           self.public_base(toward_host=host), user["id"])
+            elif action == "prev":
+                if st["index"] <= 0:
+                    return self.send_error_json(
+                        400, "Nothing before this in the queue")
+                st["index"] -= 1
+                cast_play(dev, get_track(st["queue"][st["index"]]),
+                          self.public_base(toward_host=host), user["id"])
+            elif action == "forget":
+                forget_device(dev["id"])
+                audit(user["username"], "cast_forget", display_name(dev))
+                return self.send_json({"ok": True, "forgotten": True})
             elif action == "takeover":
                 if not st["queue"] or st["index"] < 0:
                     return self.send_error_json(
@@ -2519,12 +2898,14 @@ class Handler(BaseHTTPRequestHandler):
                 soap_call(dev["rendering_url"], RCS, "SetMute", {
                     "InstanceID": 0, "Channel": "Master",
                     "DesiredMute": 1 if body.get("muted") else 0})
+        except ValueError as exc:
+            return self.send_error_json(400, str(exc))
         except Exception as exc:
             return self.send_error_json(
-                502, "The speaker did not answer (%s). Is it still on the "
+                502, "The device did not answer (%s). Is it still on the "
                      "same network?" % exc)
         st["cache"] = None
-        audit(user["username"], "cast_" + action, dev["name"])
+        audit(user["username"], "cast_" + action, display_name(dev))
         return self.send_json({"ok": True, "room": poll_room(dev)})
 
     # API: PUT / DELETE ---------------------------------------------------
