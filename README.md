@@ -11,8 +11,7 @@ KirraPlay Suite is three apps in one bundle, made to work together:
 - **KirraCast** — discover and cast. Find network speakers and TVs on your
   home network and send music to them.
 
-Version **0.5.0** (Phase 2 complete: video, library GUI, TV casting,
-standalone app modes, bundle/update polish). It runs on a Linux computer, a NAS, or a small
+Version **0.6.0** (Phase 2 complete, plus YouTube watch & download). It runs on a Linux computer, a NAS, or a small
 home server. Everything stays on your own machine and your own network.
 Online metadata lookup is **off by default** — nothing about your library is
 sent anywhere unless you turn that on yourself.
@@ -82,6 +81,20 @@ navigation. The bundle (`suite`, the default) shows all three.
 On KirraNAS the bundle runs on port 8772 with HTTPS 8482, Gatekeeper
 pages and KirraNAS SSO; it is never installed by default — you choose
 it in the App Store, native or Docker.
+
+## YouTube — watch & download
+
+Paste a YouTube video or playlist link in KirraPlay: watch it in the
+embedded player, or download it into a library folder you choose
+(quality presets best/2160p/1440p/1080p/720p/480p/360p, or audio-only
+MP3/M4A/Opus) with estimated file size, free-space check, queue
+progress/speed/ETA, cancel, custom file-name pattern and history.
+Finished downloads are scanned into KirraMedia automatically. Downloads
+use the optional **yt-dlp** tool on the server; if it is missing, an
+admin can install it into the KirraPlay data folder from the app —
+nothing is installed silently. Only download content you have the right
+to keep; private, age-restricted, region-blocked or DRM-protected
+videos cannot be fetched and are never bypassed.
 
 ## Honest limits — please read
 
@@ -201,7 +214,8 @@ Concept, idea, product vision and project management — **Rasel Mahmud**
 (founder, KirraSyncAU). Developers Ashi and Arizrah, on his team.
 
 Upstream tools are credited, never forked or rebranded: FFmpeg (audio
-conversion) and mutagen (tag reading) remain the work of their own projects
+conversion), mutagen (tag reading) and yt-dlp (YouTube downloads)
+remain the work of their own projects
 under their own licences.
 
 ## Licence

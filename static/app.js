@@ -250,6 +250,7 @@ function enterApp() {
   updateHelpStatus();
   applyMode();
   setArea(defaultArea());
+  ytInit();
 }
 function updateHelpStatus() {
   var s = state.status || {};
@@ -419,7 +420,8 @@ function chooseFolder(path, suggestedName) {
     api('/api/libraries', { method: 'POST', body: { name: name, path: path, kind: $('folderKindInput').value } })
       .then(function (lib) {
         toast('Folder “' + name + '” added. Scanning…');
-        return loadLibraries().then(function () { return scanLibrary(lib.id); });
+        return loadLibraries().then(function () { return ytLoadLibraries(); })
+          .then(function () { $('ytLibrary').value = String(lib.id); return scanLibrary(lib.id); });
       })
       .catch(function (err) { toast(err.message, true); })
       .then(done);
@@ -437,6 +439,8 @@ function setMediaElement(item) {
   if (next !== media) { media.pause(); media.removeAttribute('src'); media.load(); }
   media = next;
   $('videoWrap').hidden = !wantVideo;
+  $('ytWrap').hidden = true;
+  $('ytFrame').removeAttribute('src');
   $('fullscreenBtn').hidden = !wantVideo;
   $('castHonestNote').hidden = !wantVideo;
   media.volume = Number($('volumeBar').value) / 100;
@@ -1986,6 +1990,242 @@ if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('sw.js').catch(function () { /* PWA is an enhancement */ });
   });
 }
+
+/* ---------- YouTube watch & download ---------- */
+state.ytInfo = null;
+state.ytTimer = null;
+state.ytInstallTimer = null;
+
+function ytStatus() {
+  return api('/api/youtube/status').then(function (s) {
+    var box = $('ytToolStatus');
+    if (s.available) {
+      box.innerHTML = 'Downloader ready' + (s.version ? ' (yt-dlp ' + esc(s.version) + ')' : '') + '.';
+    } else {
+      box.innerHTML = esc(s.guidance) +
+        (state.user && state.user.is_admin
+          ? ' <button id="ytInstallBtn" class="btn" type="button">Install downloader</button>'
+          : ' Ask an admin to install it from here.');
+      var btn = $('ytInstallBtn');
+      if (btn) btn.addEventListener('click', ytInstall);
+    }
+    if (s.install && s.install.status === 'running') ytPollInstall();
+    return s;
+  }).catch(function () { /* status is best-effort */ });
+}
+function ytInstall() {
+  $('ytInstallBox').hidden = false;
+  $('ytInstallMsg').textContent = 'Installing…';
+  api('/api/youtube/install', { method: 'POST', body: {} })
+    .then(ytPollInstall)
+    .catch(function (err) { $('ytInstallMsg').textContent = err.message; });
+}
+function ytPollInstall() {
+  $('ytInstallBox').hidden = false;
+  clearTimeout(state.ytInstallTimer);
+  api('/api/youtube/status').then(function (s) {
+    var i = s.install || {};
+    $('ytInstallBar').style.width = (i.progress || 0) + '%';
+    $('ytInstallMsg').textContent = i.message || '';
+    if (i.status === 'running') {
+      state.ytInstallTimer = setTimeout(ytPollInstall, 2000);
+    } else {
+      if (i.status === 'done') toast('Downloader installed and ready.');
+      ytStatus();
+      setTimeout(function () { $('ytInstallBox').hidden = true; }, 6000);
+    }
+  }).catch(function () {
+    state.ytInstallTimer = setTimeout(ytPollInstall, 4000);
+  });
+}
+function ytLoadLibraries() {
+  return api('/api/libraries').then(function (libs) {
+    state.libraries = libs || [];
+    var sel = $('ytLibrary');
+    var current = sel.value;
+    sel.innerHTML = '<option value="">Downloads folder</option>' +
+      state.libraries.map(function (l) {
+        return '<option value="' + l.id + '">' + esc(l.name) + ' — ' + esc(l.path) + '</option>';
+      }).join('');
+    if (current) sel.value = current;
+  }).catch(function () { /* library list is best-effort here */ });
+}
+function ytFetch(url) {
+  $('ytError').textContent = '';
+  var done = busy($('ytFetchBtn'), 'Fetching…');
+  return api('/api/youtube/info', { method: 'POST', body: { url: url }, timeout: 90000 })
+    .then(function (info) {
+      state.ytInfo = info;
+      $('ytInfo').hidden = false;
+      $('ytTitle').textContent = info.title || 'YouTube video';
+      var bits = [];
+      if (info.uploader) bits.push(info.uploader);
+      if (info.duration) bits.push(fmtTime(info.duration));
+      if (info.entries && info.entries.length) bits.push(info.entries.length + ' videos in playlist');
+      if (info.source !== 'yt-dlp') bits.push('details limited until the downloader is installed');
+      $('ytMeta').textContent = bits.join(' · ');
+      var thumb = $('ytThumb');
+      if (info.thumbnail) { thumb.src = info.thumbnail; thumb.hidden = false; }
+      else thumb.hidden = true;
+      $('ytDownloadBtn').textContent = info.entries && info.entries.length
+        ? '⬇ Download all ' + info.entries.length : '⬇ Download';
+      ytShowEstimate();
+      $('ytEntries').innerHTML = (info.entries || []).map(function (e, i) {
+        return '<div class="yt-entry">' +
+          (e.thumbnail ? '<img src="' + esc(e.thumbnail) + '" alt="">' : '') +
+          '<div class="grow"><strong>' + esc(e.title) + '</strong>' +
+          '<div class="muted small">' + esc(e.uploader || '') +
+          (e.duration ? ' · ' + fmtTime(e.duration) : '') + '</div></div>' +
+          '<button class="btn" type="button" data-yt-watch="' + i + '">▶ Watch</button>' +
+          '<button class="btn" type="button" data-yt-dl="' + i + '">⬇</button></div>';
+      }).join('');
+    })
+    .catch(function (err) { $('ytError').textContent = err.message; })
+    .then(done);
+}
+function ytWatch(embedUrl, title) {
+  if (!embedUrl) return;
+  try { media.pause(); } catch (e) { /* nothing playing */ }
+  $('videoWrap').hidden = true;
+  $('ytFrame').src = embedUrl + (embedUrl.indexOf('?') === -1 ? '?' : '&') + 'autoplay=1';
+  $('ytWrap').hidden = false;
+  $('nowTitle').textContent = title || 'YouTube';
+  $('nowArtist').textContent = 'Playing in the embedded YouTube player.';
+  setArea('play');
+  $('ytWrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function fmtBytes(n) {
+  if (!n) return 'unknown size';
+  var units = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return '~' + (n >= 100 ? Math.round(n) : n.toFixed(1)) + ' ' + units[i];
+}
+function ytShowEstimate() {
+  var info = state.ytInfo, el = $('ytEstimate');
+  if (!info) { el.textContent = ''; return; }
+  var fmt = $('ytFormat').value;
+  var est = (info.estimates || {})[fmt];
+  var count = (info.entries && info.entries.length) ? info.entries.length : 1;
+  var text = count > 1
+    ? 'Estimated size: per-video sizes vary in a playlist (' + count + ' videos).'
+    : 'Estimated size at this quality: ' + fmtBytes(est) + (est ? '' : ' (YouTube did not report it)');
+  var libId = Number($('ytLibrary').value) || 0;
+  var lib = state.libraries.filter(function (l) { return l.id === libId; })[0];
+  if (lib && lib.free_bytes != null) {
+    text += ' · Free space in ' + lib.name + ': ' + fmtBytes(lib.free_bytes).replace('~', '');
+    if (est && count === 1 && est > lib.free_bytes) {
+      text += ' — ⚠ this download is estimated larger than the free space there. Pick a lower quality or another folder.';
+    }
+  }
+  el.textContent = text;
+}
+function ytDownload(items) {
+  var body = { items: items, format: $('ytFormat').value,
+               library_id: Number($('ytLibrary').value) || 0,
+               filename_template: $('ytFilename').value.trim() };
+  return api('/api/youtube/downloads', { method: 'POST', body: body })
+    .then(function (data) {
+      toast(data.jobs.length + ' download' + (data.jobs.length === 1 ? '' : 's') +
+            ' queued — progress below.');
+      ytLoadDownloads();
+    })
+    .catch(function (err) { $('ytError').textContent = err.message; toast(err.message, true); });
+}
+function ytLoadDownloads() {
+  return api('/api/youtube/downloads').then(function (jobs) {
+    var box = $('ytDownloads');
+    if (!jobs.length) {
+      box.innerHTML = '<p class="muted">No downloads yet. Finished downloads are scanned into KirraMedia automatically.</p>';
+      return;
+    }
+    box.innerHTML = jobs.map(function (j) {
+      var active = ['queued', 'downloading', 'converting'].indexOf(j.status) !== -1;
+      var status = { queued: 'Queued', downloading: 'Downloading',
+                     converting: 'Converting', done: 'Done ✓',
+                     error: 'Failed', cancelled: 'Cancelled' }[j.status] || j.status;
+      var detail = [j.format_label, j.dest_path].filter(function (x) { return x; }).join(' · ');
+      if (j.status === 'downloading' && (j.speed || j.eta)) {
+        detail += ' · ' + [j.speed, j.eta ? 'ETA ' + j.eta : ''].filter(function (x) { return x; }).join(' · ');
+      }
+      return '<div class="yt-entry">' +
+        (j.thumbnail ? '<img src="' + esc(j.thumbnail) + '" alt="">' : '') +
+        '<div class="grow"><strong>' + esc(j.title || j.url) + '</strong>' +
+        '<div class="muted small">' + esc(status) +
+        (active && j.status !== 'queued' ? ' · ' + Math.round(j.progress) + '%' : '') +
+        ' · ' + esc(detail) + '</div>' +
+        (active ? '<div class="dl-progress"><div style="width:' + Math.round(j.progress) + '%"></div></div>' : '') +
+        (j.error ? '<div class="error-text small">' + esc(j.error) + '</div>' : '') +
+        (j.status === 'done' && j.file_path ? '<div class="muted small">' + esc(j.file_path) + '</div>' : '') +
+        '</div>' +
+        (active ? '<button class="btn btn-danger" type="button" data-yt-cancel="' + j.id + '">Cancel</button>' : '') +
+        '</div>';
+    }).join('');
+    var anyActive = jobs.some(function (j) {
+      return ['queued', 'downloading', 'converting'].indexOf(j.status) !== -1;
+    });
+    clearTimeout(state.ytTimer);
+    if (anyActive) state.ytTimer = setTimeout(ytLoadDownloads, 2000);
+  }).catch(function () { /* polling is best-effort */ });
+}
+$('ytForm').addEventListener('submit', function (e) {
+  e.preventDefault();
+  var url = $('ytUrlInput').value.trim();
+  if (url) ytFetch(url);
+});
+$('ytFormat').addEventListener('change', ytShowEstimate);
+$('ytLibrary').addEventListener('change', ytShowEstimate);
+$('ytWatchBtn').addEventListener('click', function () {
+  if (state.ytInfo) ytWatch(state.ytInfo.embed_url, state.ytInfo.title);
+});
+$('ytDownloadBtn').addEventListener('click', function () {
+  var info = state.ytInfo;
+  if (!info) return;
+  if (info.entries && info.entries.length) {
+    ytDownload(info.entries.map(function (e) {
+      return { url: e.url, title: e.title, thumbnail: e.thumbnail, duration: e.duration };
+    }));
+  } else {
+    ytDownload([{ url: info.watch_url, title: info.title,
+                  thumbnail: info.thumbnail, duration: info.duration }]);
+  }
+});
+$('ytEntries').addEventListener('click', function (e) {
+  var watch = e.target.closest('[data-yt-watch]');
+  var dl = e.target.closest('[data-yt-dl]');
+  if (!state.ytInfo) return;
+  if (watch) {
+    var entry = state.ytInfo.entries[Number(watch.getAttribute('data-yt-watch'))];
+    if (entry && entry.video_id) {
+      ytWatch('https://www.youtube-nocookie.com/embed/' + entry.video_id + '?rel=0', entry.title);
+    }
+  } else if (dl) {
+    var item = state.ytInfo.entries[Number(dl.getAttribute('data-yt-dl'))];
+    if (item) ytDownload([{ url: item.url, title: item.title,
+                            thumbnail: item.thumbnail, duration: item.duration }]);
+  }
+});
+$('ytDownloads').addEventListener('click', function (e) {
+  var btn = e.target.closest('[data-yt-cancel]');
+  if (!btn) return;
+  api('/api/youtube/downloads/' + btn.getAttribute('data-yt-cancel') + '/cancel',
+      { method: 'POST', body: {} })
+    .then(function () { toast('Download cancelled.'); ytLoadDownloads(); })
+    .catch(function (err) { toast(err.message, true); });
+});
+$('ytClearBtn').addEventListener('click', function () {
+  api('/api/youtube/downloads', { method: 'DELETE' })
+    .then(ytLoadDownloads)
+    .catch(function (err) { toast(err.message, true); });
+});
+$('ytAddFolderBtn').addEventListener('click', function () {
+  if (state.user && !state.user.is_admin) {
+    toast('Only an admin can add library folders — choose an existing library.', true);
+    return;
+  }
+  openFolderPicker('library');
+  toast('Pick the folder, then come back to KirraPlay to download into it.');
+});
+function ytInit() { ytStatus(); ytLoadLibraries(); ytLoadDownloads(); }
 
 renderQueue();
 boot();

@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0 — YouTube watch & download
+
+- Paste a YouTube video/playlist link in KirraPlay: metadata
+  (title/thumbnail/duration/entries) via yt-dlp when present, public
+  oEmbed fallback otherwise; watch in the embedded (no-cookie) player.
+- Download queue: quality presets best/2160p/1440p/1080p/720p/480p/
+  360p and audio-only MP3/M4A/Opus, estimated size per quality before
+  downloading, free-space check with warning, custom file-name
+  pattern, progress %/speed/ETA, cancel, history; downloads land in a
+  chosen library folder (browse-and-select) and are scanned into
+  KirraMedia automatically. Playlist download-all or per-video.
+- yt-dlp is optional and never installed silently: an admin can
+  install it into the data folder from the app, with progress, or
+  install it on the server and restart. Plain errors for private /
+  age-restricted / blocked / DRM content; no bypass, no cookies.
+- Shell cache v9.
+
 ## Unreleased — landing/auth loading fix
 
 - Fixed stuck “Loading rooms…” / “Loading folders…” modals before

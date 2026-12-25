@@ -81,6 +81,34 @@ your own network. Online metadata lookup is off by default.
   up where you left off, including your place in the track where the
   browser allows it.
 
+## YouTube — watch & download
+
+In **KirraPlay → YouTube**, paste a video or playlist link and tap
+**Fetch details** (title, thumbnail, duration, and playlist entries).
+
+- **Watch here** plays it in YouTube's embedded player. Some owners
+  switch embedding off; those videos say so in the player.
+- **Download** saves it into a library folder you choose (browse and
+  select with **Add folder…**, or use the Downloads folder). Choose
+  quality: best, 2160p/1440p/1080p/720p/480p/360p, or audio-only
+  MP3/M4A/Opus. The estimated size is shown before you download
+  (~MB/GB, or "unknown size" when YouTube does not report it), along
+  with the free space in the chosen folder and a warning if the
+  estimate will not fit. An optional file-name pattern
+  (e.g. `%(title)s [%(id)s].%(ext)s`) names the saved file.
+- Playlists download all at once or one video at a time. The queue
+  shows progress %, speed and ETA; any download can be cancelled.
+  Finished downloads are scanned into KirraMedia automatically, and
+  history stays until you clear it.
+- Downloads need the **yt-dlp** tool on the server. If it is missing,
+  an admin sees an **Install downloader** button that installs it into
+  the KirraPlay data folder with progress — never silently. You can
+  also install it yourself (`pip install --user yt-dlp`) and restart.
+- Only download content you have the right to keep (your own uploads,
+  Creative Commons, or where the owner allows it). Private,
+  age-restricted, region-blocked or DRM-protected videos cannot be
+  fetched, and KirraPlay never bypasses those protections.
+
 ## Play on speakers & TVs (KirraCast)
 
 1. Open **KirraCast** and tap **Discover speakers & TVs**. Devices on your
@@ -173,6 +201,7 @@ installed the suite, through environment variables:
 | `KIRRAPLAY_PORT` | Port the suite listens on | `8771` (8772 on KirraNAS) |
 | `KIRRAPLAY_MODE` | `suite` (all three apps) or standalone `play`/`media`/`cast` | `suite` |
 | `KIRRAPLAY_OIDC_CA_FILE` | KirraNAS CA certificate path, so SSO trusts KirraNAS HTTPS | Not set |
+| `KIRRAPLAY_YTDLP` | Path to the yt-dlp tool for YouTube downloads | Data-folder install, then `yt-dlp` on PATH |
 | `KIRRAPLAY_PUBLIC_URL` | The address speakers should use to fetch music streams, e.g. `http://192.168.1.20:8771`. Set this if speakers cannot reach the server at the address your browser uses | Worked out automatically |
 | `KIRRAPLAY_OIDC_ISSUER` | KirraNAS SSO issuer address (enables "Continue with KirraNAS SSO") | Not set — own login only |
 | `KIRRAPLAY_OIDC_CLIENT_ID` | SSO client ID issued by KirraNAS | Not set |

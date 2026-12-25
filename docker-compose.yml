@@ -23,7 +23,7 @@
 services:
   kirraplaysuite:
     build: .
-    image: kirraplaysuite:0.5.0
+    image: kirraplaysuite:0.6.0
     container_name: kirraplaysuite
     restart: unless-stopped
     # Share the computer's network so speaker discovery works (see above).
