@@ -224,3 +224,24 @@ Concept, idea, product vision and project management — **Rasel Mahmud**
 (founder, KirraSyncAU). Developers Ashi and Arizrah, on his team.
 Copyright contact: **KirraSyncAU@gmail.com**. MIT licence — see
 [../LICENSE](../LICENSE).
+
+## Watching video
+
+Add a folder that contains videos the same way as music — one scan finds
+both. In KirraMedia, **Movies & shows** groups episodes by show and season
+from your folder and file names (for example `Test Show S01E02`), and lists
+movies with their year. Use the **All / Music / Video** buttons to filter
+the library, and search works across titles and show names.
+
+Tap **Play** and the video plays in KirraPlay: seek bar, speed choice,
+full screen, next/previous, and resume where you stopped. Subtitle files
+sitting beside the video with the same name (`.srt` or `.vtt`, optionally
+with a language like `.en.srt`) appear in the player's subtitle menu.
+
+Some formats (for example many `.mkv` files) cannot play directly in a
+browser. KirraPlay Suite converts those on the server first and shows the
+conversion progress; the converted copy is kept, so the next play starts
+straight away. Conversion needs FFmpeg on the server.
+
+Speakers play **audio only**: "Play on…" is for music. Video stays on the
+screen you are watching, and the app says so instead of pretending.

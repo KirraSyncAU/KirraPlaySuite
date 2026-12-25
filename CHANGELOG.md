@@ -2,6 +2,22 @@
 
 All notable changes to KirraPlay Suite are recorded here.
 
+## 0.2.0 — Phase 2 step 1: KirraPlay video (unreleased)
+
+- Video library scan (MP4/MKV/WebM/AVI/MOV/WMV/FLV/MPG/TS/3GP/OGV) in the
+  same media folders, with ffprobe codecs/size/duration, thumbnails,
+  All / Music / Video filter and search including show names.
+- Movies & shows grouping from folder/filename (folder = show, SxxExx and
+  1x02 parsing, movie year); online metadata remains off.
+- Video player: play/pause/seek/speed/full screen/next/previous, resume,
+  sidecar .srt/.vtt subtitles served as WebVTT.
+- Transcode-on-demand for browser-incompatible video with progress,
+  cached converted MP4 with range streaming.
+- Play on… stays audio-cast honest: speakers refuse video plainly.
+- Landing sign-in: setup-wizard button for app-only users before setup;
+  after setup only KirraNAS SSO or app-user sign-in.
+- Tests 12/12 (7 Phase 1 + 5 video).
+
 ## 0.1.0 — Phase 1 (unreleased)
 
 First phase of the three-app bundle: KirraPlay (player), KirraMedia (music

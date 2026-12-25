@@ -4,14 +4,14 @@
 
 KirraPlay Suite is three apps in one bundle, made to work together:
 
-- **KirraPlay** — the player. Play music in the app, build queues and
-  playlists, pick up where you left off.
-- **KirraMedia** — the music library server. Point it at your music folders,
+- **KirraPlay** — the player. Play music and video in the app, build queues
+  and playlists, pick up where you left off.
+- **KirraMedia** — the media library server. Point it at your media folders,
   it scans and organises them, and keeps everything searchable.
 - **KirraCast** — discover and cast. Find network speakers and TVs on your
   home network and send music to them.
 
-Version **0.1.0** (Phase 1). It runs on a Linux computer, a NAS, or a small
+Version **0.2.0** (Phase 2 step 1: video). It runs on a Linux computer, a NAS, or a small
 home server. Everything stays on your own machine and your own network.
 Online metadata lookup is **off by default** — nothing about your library is
 sent anywhere unless you turn that on yourself.
@@ -25,6 +25,23 @@ sent anywhere unless you turn that on yourself.
 ![KirraPlay player panel](docs/screenshot-play.svg)
 ![KirraMedia library panel](docs/screenshot-media.svg)
 ![KirraCast speakers panel](docs/screenshot-cast.svg)
+
+## Video (Phase 2 step 1)
+
+- **Video library** — the same folders scan for video too (MP4, MKV, WebM,
+  AVI, MOV and more), with thumbnails, search and an All / Music / Video
+  filter.
+- **Movies & shows** — episodes grouped by show and season from folder and
+  file names (S01E02); movies listed with year. Names come from your files;
+  online metadata stays off.
+- **Video player** — play/pause, seek, speed, full screen, next/previous
+  episode, resume where you stopped, and sidecar subtitles (.srt/.vtt
+  beside the video) in the player's subtitle menu.
+- **Conversion on demand** — formats a browser cannot play directly are
+  converted on the server first, with progress shown; converted copies are
+  cached so the next play is instant. Needs FFmpeg on the server.
+- **Speakers stay audio-only** — "Play on…" hands music to rooms; video
+  stays on your screen, and the app says so plainly.
 
 ## What Phase 1 does
 

@@ -114,13 +114,20 @@
   <div id="appView" hidden>
     <!-- KirraPlay -->
     <section id="area-play" class="area">
-      <div class="area-head"><img src="icon-play-192.png" alt="" width="44" height="44"><div><h1>KirraPlay</h1><p>Play music right here, from your library, a file, or an open stream.</p></div></div>
+      <div class="area-head"><img src="icon-play-192.png" alt="" width="44" height="44"><div><h1>KirraPlay</h1><p>Play music and video right here, from your library, a file, or an open stream.</p></div></div>
 
       <div class="card player-card">
         <p class="now-label">Now playing</p>
         <h2 id="nowTitle">Nothing playing yet</h2>
         <p id="nowArtist" class="muted">Pick a track in KirraMedia, open a file, or resume below.</p>
         <audio id="audioEl" preload="metadata"></audio>
+        <div id="videoWrap" class="video-wrap" hidden>
+          <video id="videoEl" preload="metadata" playsinline controls></video>
+        </div>
+        <div id="transcodeBox" hidden>
+          <p id="transcodeStatus" class="muted" role="status">Converting this video for your browser…</p>
+          <div class="progress" role="progressbar" aria-label="Video conversion progress"><div id="transcodeBar" class="progress-bar"></div></div>
+        </div>
         <div class="seek-row">
           <span id="curTime">0:00</span>
           <input id="seekBar" type="range" min="0" max="1000" value="0" aria-label="Seek">
@@ -133,7 +140,16 @@
           <button id="shuffleBtn" class="btn btn-toggle" type="button" aria-pressed="false" title="Shuffle">⇄ Shuffle</button>
           <button id="repeatBtn" class="btn btn-toggle" type="button" title="Repeat: off, all, or one">↻ Repeat: off</button>
           <button id="playOnBtn" class="btn" type="button">Play on…</button>
+          <label class="speed-label">Speed
+            <select id="speedSelect" aria-label="Playback speed">
+              <option value="0.5">0.5×</option><option value="0.75">0.75×</option>
+              <option value="1" selected>1×</option><option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option><option value="2">2×</option>
+            </select>
+          </label>
+          <button id="fullscreenBtn" class="btn" type="button" hidden>⛶ Full screen</button>
         </div>
+        <p id="castHonestNote" class="muted small" hidden>Speakers play audio only — video stays on this screen. “Play on…” works for music tracks.</p>
         <div class="volume-row">
           <button id="muteBtn" class="icon-btn" type="button" aria-label="Mute (M)">🔊</button>
           <input id="volumeBar" type="range" min="0" max="100" value="90" aria-label="Volume">
@@ -143,9 +159,9 @@
 
       <div class="grid-2">
         <div class="card">
-          <h2>Open music</h2>
-          <p class="muted">Open audio files from this device, or drag &amp; drop them anywhere on this page.</p>
-          <input id="localFileInput" type="file" accept="audio/*,.mp3,.flac,.m4a,.aac,.ogg,.opus,.wav" multiple hidden>
+          <h2>Open media</h2>
+          <p class="muted">Open audio or video files from this device, or drag &amp; drop them anywhere on this page.</p>
+          <input id="localFileInput" type="file" accept="audio/*,video/*,.mp3,.flac,.m4a,.aac,.ogg,.opus,.wav,.mp4,.m4v,.mkv,.webm,.avi,.mov,.wmv" multiple hidden>
           <button id="openFilesBtn" class="btn btn-primary" type="button">Open files…</button>
           <form id="streamForm" class="stream-form">
             <label>Open stream URL
@@ -172,7 +188,7 @@
       <div class="area-head"><img src="icon-media-192.png" alt="" width="44" height="44"><div><h1>KirraMedia</h1><p>Your library, folders, search and playlists — stored on your own machine.</p></div></div>
 
       <div class="card">
-        <div class="row space-between wrap"><h2>Music folders</h2><button id="addLibraryBtn" class="btn btn-primary" type="button">Add music folder…</button></div>
+        <div class="row space-between wrap"><h2>Media folders</h2><button id="addLibraryBtn" class="btn btn-primary" type="button">Add media folder…</button></div>
         <div id="librariesList"><p class="muted">Loading folders…</p></div>
       </div>
 
@@ -182,9 +198,20 @@
       </div>
 
       <div class="card">
-        <h2>Tracks</h2>
+        <h2>Movies &amp; shows</h2>
+        <p class="muted small">Videos grouped from your folders — a folder is a show, S01E02 in the name is season and episode. No online lookup; names come from your files.</p>
+        <div id="showsList" class="video-grid"><p class="muted">Loading videos…</p></div>
+      </div>
+
+      <div class="card">
+        <h2>Library</h2>
+        <div class="row wrap" role="group" aria-label="Filter by type">
+          <button type="button" class="btn btn-toggle is-on" data-type-filter="">All</button>
+          <button type="button" class="btn btn-toggle" data-type-filter="audio">Music</button>
+          <button type="button" class="btn btn-toggle" data-type-filter="video">Video</button>
+        </div>
         <div class="filters">
-          <label class="grow">Search <input id="searchInput" type="search" placeholder="Title, artist or album…"></label>
+          <label class="grow">Search <input id="searchInput" type="search" placeholder="Title, artist, album or show…"></label>
           <label>Artist <select id="filterArtist"><option value="">All artists</option></select></label>
           <label>Album <select id="filterAlbum"><option value="">All albums</option></select></label>
           <label>Genre <select id="filterGenre"><option value="">All genres</option></select></label>
@@ -198,7 +225,7 @@
         </div>
         <p id="tracksTotal" class="muted"></p>
         <div id="tracksList" class="track-list"><p class="muted">Loading tracks…</p></div>
-        <button id="loadMoreBtn" class="btn" type="button" hidden>Load more tracks</button>
+        <button id="loadMoreBtn" class="btn" type="button" hidden>Load more</button>
       </div>
 
       <div class="grid-2">
@@ -282,6 +309,9 @@
         <p>Go to <strong>KirraMedia → Add music folder…</strong> and browse to a folder on this machine or NAS — you never type a path. Tap <strong>Scan</strong> and watch the progress; files that could not be read are listed with the reason. Add as many folders as you like.</p>
         <h2>Play in this app</h2>
         <p>In <strong>KirraMedia</strong>, tap ▶ on any track, or add tracks to the queue. In <strong>KirraPlay</strong> you can also open audio files from this device, drag &amp; drop them onto the page, or open an open stream URL. Recently played tracks remember where you stopped, so Resume picks up mid-track.</p>
+        <h2>Watch video</h2>
+        <p>Add a folder with videos the same way as music — KirraMedia scans both. In <strong>Movies &amp; shows</strong>, episodes are grouped by show and season from folder and file names (S01E02). Tap ▶ and KirraPlay plays it here with seek, speed, full screen and next/previous; where you stopped is remembered. Subtitle files sitting beside the video (same name, .srt or .vtt) are offered in the player's subtitle menu. Formats a browser cannot play directly are converted on the server first, with progress shown — the first play takes a little longer, after that it is ready instantly.</p>
+        <p>Speakers are audio-only: <strong>Play on…</strong> hands music to rooms, while video stays on this screen.</p>
         <h2>Play on speakers</h2>
         <p><strong>Your rooms:</strong> in KirraCast, create a room (for example “Downstairs”), tick the speakers that belong in it, then press <strong>Group &amp; play</strong> — Sonos speakers join together in sync, and <strong>Ungroup</strong> splits them again. You can also rename any speaker with its <strong>Rename</strong> button; for Sonos the new name is set on the speaker itself. No vendor app needed for any of this.</p>
         <p>Use <strong>Play on…</strong> on a track, playlist or the current queue, then choose a room. In <strong>KirraCast</strong> you can pause, skip, seek, set volume, see each room's queue, and add tracks to play next or at the end. If a room says it is being controlled elsewhere, tap <strong>Take over</strong> to control it from here.</p>

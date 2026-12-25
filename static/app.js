@@ -29,7 +29,10 @@ var state = {
   pendingPlaylistTrack: null,
   playOn: null,       // {trackIds:[], title, startIndex}
   lastProgressSent: 0,
-  triedTranscodeFor: null
+  triedTranscodeFor: null,
+  typeFilter: '',
+  shows: [],
+  transcodeTimer: null
 };
 
 /* ---------- helpers ---------- */
@@ -87,7 +90,18 @@ function busy(btn, label) {
   if (label) btn.textContent = label;
   return function () { btn.disabled = false; btn.textContent = old; };
 }
+function isVideo(t) { return t && t.media_type === 'video'; }
 function trackSub(t) {
+  if (isVideo(t)) {
+    var vbits = [];
+    if (t.show) vbits.push(t.show + (t.season ? ' · S' + t.season + 'E' + t.episode : ''));
+    if (t.year) vbits.push(t.year);
+    if (t.width && t.height) vbits.push(t.width + '×' + t.height);
+    if (t.duration) vbits.push(fmtTime(t.duration));
+    if (t.format) vbits.push(String(t.format).replace('.', '').toUpperCase());
+    if (t.needs_transcode) vbits.push('converts on first play');
+    return vbits.join(' · ');
+  }
   var bits = [t.artist, t.album, t.genre, t.year].filter(function (x) { return x; });
   if (t.duration) bits.push(fmtTime(t.duration));
   if (t.format) bits.push(String(t.format).toUpperCase());
@@ -123,7 +137,7 @@ function setArea(area) {
   });
   closeSideNav();
   if (area === 'cast') { loadRooms(); startCastPolling(); } else { stopCastPolling(); }
-  if (area === 'media') { loadLibraries(); loadFacets(); loadTracks(true); loadPlaylists(); loadRecent(); }
+  if (area === 'media') { loadLibraries(); loadFacets(); loadTracks(true); loadPlaylists(); loadRecent(); loadShows(); }
   if (area === 'play') { loadRecent(); }
   window.scrollTo(0, 0);
 }
@@ -352,6 +366,21 @@ function chooseFolder(path, suggestedName) {
 
 /* ---------- KirraPlay: in-app player ---------- */
 var audio = $('audioEl');
+var video = $('videoEl');
+var media = audio;   // active element: audioEl for music, videoEl for video
+function setMediaElement(item) {
+  var wantVideo = !!(item && (item.mediaType === 'video' ||
+    (item.track && isVideo(item.track))));
+  var next = wantVideo ? video : audio;
+  if (next !== media) { media.pause(); media.removeAttribute('src'); media.load(); }
+  media = next;
+  $('videoWrap').hidden = !wantVideo;
+  $('fullscreenBtn').hidden = !wantVideo;
+  $('castHonestNote').hidden = !wantVideo;
+  media.volume = Number($('volumeBar').value) / 100;
+  media.playbackRate = Number($('speedSelect').value) || 1;
+  return wantVideo;
+}
 function currentItem() { return state.queue[state.queueIndex] || null; }
 
 function renderQueue() {
@@ -380,12 +409,12 @@ $('queueList').addEventListener('click', function (e) {
     var wasCurrent = i === state.queueIndex;
     state.queue.splice(i, 1);
     if (i < state.queueIndex) state.queueIndex -= 1;
-    if (wasCurrent) { audio.pause(); audio.removeAttribute('src'); state.queueIndex = -1; setNowPlaying(null); }
+    if (wasCurrent) { media.pause(); media.removeAttribute('src'); state.queueIndex = -1; setNowPlaying(null); }
     renderQueue();
   }
 });
 $('clearQueueBtn').addEventListener('click', function () {
-  audio.pause(); audio.removeAttribute('src');
+  media.pause(); media.removeAttribute('src');
   state.queue = []; state.queueIndex = -1;
   setNowPlaying(null); renderQueue();
   toast('Queue cleared.');
@@ -399,10 +428,10 @@ function setNowPlaying(item) {
   updatePlayPauseBtn();
 }
 function updatePlayPauseBtn() {
-  $('playPauseBtn').textContent = (!audio.paused && !audio.ended) ? '⏸' : '▶';
+  $('playPauseBtn').textContent = (!media.paused && !media.ended) ? '⏸' : '▶';
 }
 function queueTrack(track, playNow, resumeAt) {
-  var item = { kind: 'track', title: track.title || 'Untitled', artist: track.artist || '', track: track, resumeAt: resumeAt || 0 };
+  var item = { kind: 'track', title: track.title || 'Untitled', artist: isVideo(track) ? trackSub(track) : (track.artist || ''), track: track, mediaType: track.media_type || 'audio', resumeAt: resumeAt || 0 };
   state.queue.push(item);
   renderQueue();
   if (playNow) playQueueIndex(state.queue.length - 1, resumeAt || 0);
@@ -413,29 +442,75 @@ function playQueueIndex(index, startAt) {
   if (!item) return;
   state.queueIndex = index;
   state.triedTranscodeFor = null;
+  clearTimeout(state.transcodeTimer);
+  $('transcodeBox').hidden = true;
+  setMediaElement(item);
   $('playerError').textContent = '';
   setNowPlaying(item);
   renderQueue();
   var seekTo = startAt || item.resumeAt || 0;
   var start = function (url) {
-    audio.src = url;
+    media.src = url;
     var onMeta = function () {
-      audio.removeEventListener('loadedmetadata', onMeta);
-      if (seekTo > 0 && isFinite(audio.duration) && seekTo < audio.duration - 2) audio.currentTime = seekTo;
+      media.removeEventListener('loadedmetadata', onMeta);
+      if (seekTo > 0 && isFinite(media.duration) && seekTo < media.duration - 2) media.currentTime = seekTo;
     };
-    audio.addEventListener('loadedmetadata', onMeta);
-    audio.play().catch(function (err) {
+    media.addEventListener('loadedmetadata', onMeta);
+    media.play().catch(function (err) {
       $('playerError').textContent = 'Playback was blocked or failed: ' + err.message + ' Tap ▶ to try again.';
       updatePlayPauseBtn();
     });
   };
-  if (item.kind === 'track') {
+  if (item.kind === 'track' && isVideo(item.track) && item.track.needs_transcode) {
+    convertThenPlay(item, start);
+  } else if (item.kind === 'track') {
     api('/api/tracks/' + encodeURIComponent(item.track.id) + '/stream-url', { method: 'POST', body: {} })
-      .then(function (data) { start(data.url); })
+      .then(function (data) { attachSubtitles(item); start(data.url); })
       .catch(function (err) { $('playerError').textContent = err.message; toast(err.message, true); });
   } else {
     start(item.url);
   }
+}
+function attachSubtitles(item) {
+  Array.prototype.forEach.call(video.querySelectorAll('track'), function (t) { t.remove(); });
+  if (!item.track || !isVideo(item.track)) return;
+  (item.track.subtitles || []).forEach(function (sub, i) {
+    var el = document.createElement('track');
+    el.kind = 'subtitles';
+    el.label = sub.label || 'Subtitles';
+    el.srclang = sub.lang || 'en';
+    el.src = sub.url;
+    if (i === 0) el.default = true;
+    video.appendChild(el);
+  });
+}
+function convertThenPlay(item, start) {
+  var id = encodeURIComponent(item.track.id);
+  $('transcodeBox').hidden = false;
+  $('transcodeBar').style.width = '0%';
+  $('transcodeStatus').textContent = 'Converting this video for your browser — first play only…';
+  var poll = function () {
+    api('/api/tracks/' + id + '/transcode').then(function (job) {
+      $('transcodeBar').style.width = (job.progress || 0) + '%';
+      $('transcodeStatus').textContent = job.status === 'ready'
+        ? 'Converted — playing now.'
+        : 'Converting this video for your browser — ' + (job.progress || 0) + '% (first play only)';
+      if (job.status === 'ready') {
+        $('transcodeBox').hidden = true;
+        return api('/api/tracks/' + id + '/stream-url', { method: 'POST', body: { transcode: true } })
+          .then(function (data) { attachSubtitles(item); start(data.url); });
+      }
+      if (job.status === 'error') throw new Error(job.error || 'Conversion failed.');
+      state.transcodeTimer = setTimeout(poll, 1500);
+    }).catch(function (err) {
+      $('transcodeBox').hidden = true;
+      $('playerError').textContent = err.message;
+      toast(err.message, true);
+    });
+  };
+  api('/api/tracks/' + id + '/transcode', { method: 'POST', body: {} })
+    .then(poll)
+    .catch(function (err) { $('transcodeBox').hidden = true; $('playerError').textContent = err.message; });
 }
 function nextIndex(auto) {
   if (!state.queue.length) return -1;
@@ -458,20 +533,20 @@ function playNext(auto) {
 }
 function playPrev() {
   if (!state.queue.length) return;
-  if (audio.currentTime > 4) { audio.currentTime = 0; return; }
+  if (media.currentTime > 4) { media.currentTime = 0; return; }
   var i = state.queueIndex - 1;
   if (i < 0) i = state.queue.length - 1;
   playQueueIndex(i, 0);
 }
 $('playPauseBtn').addEventListener('click', togglePlay);
 function togglePlay() {
-  if (!audio.src) {
+  if (!media.src) {
     if (state.queue.length) playQueueIndex(state.queueIndex >= 0 ? state.queueIndex : 0, 0);
     else toast('Nothing to play yet — add a track from KirraMedia or open a file.');
     return;
   }
-  if (audio.paused) audio.play().catch(function (err) { $('playerError').textContent = err.message; });
-  else audio.pause();
+  if (media.paused) media.play().catch(function (err) { $('playerError').textContent = err.message; });
+  else media.pause();
 }
 $('nextBtn').addEventListener('click', function () { playNext(false); });
 $('prevBtn').addEventListener('click', playPrev);
@@ -487,48 +562,59 @@ $('repeatBtn').addEventListener('click', function () {
   $('repeatBtn').classList.toggle('is-on', state.repeat !== 'off');
 });
 $('seekBar').addEventListener('input', function () {
-  if (isFinite(audio.duration) && audio.duration > 0) {
-    audio.currentTime = (Number($('seekBar').value) / 1000) * audio.duration;
+  if (isFinite(media.duration) && media.duration > 0) {
+    media.currentTime = (Number($('seekBar').value) / 1000) * media.duration;
   }
 });
 $('volumeBar').addEventListener('input', function () {
-  audio.volume = Number($('volumeBar').value) / 100;
-  audio.muted = false;
-  $('muteBtn').textContent = audio.volume === 0 ? '🔇' : '🔊';
+  media.volume = Number($('volumeBar').value) / 100;
+  media.muted = false;
+  $('muteBtn').textContent = media.volume === 0 ? '🔇' : '🔊';
 });
 $('muteBtn').addEventListener('click', toggleMute);
 function toggleMute() {
-  audio.muted = !audio.muted;
-  $('muteBtn').textContent = audio.muted ? '🔇' : '🔊';
+  media.muted = !media.muted;
+  $('muteBtn').textContent = media.muted ? '🔇' : '🔊';
 }
-audio.volume = 0.9;
-audio.addEventListener('play', updatePlayPauseBtn);
-audio.addEventListener('pause', function () { updatePlayPauseBtn(); saveProgress(true); });
-audio.addEventListener('timeupdate', function () {
-  $('curTime').textContent = fmtTime(audio.currentTime);
-  $('durTime').textContent = fmtTime(audio.duration);
-  if (isFinite(audio.duration) && audio.duration > 0) {
-    $('seekBar').value = String(Math.round((audio.currentTime / audio.duration) * 1000));
+$('speedSelect').addEventListener('change', function () {
+  media.playbackRate = Number($('speedSelect').value) || 1;
+  toast('Speed ' + $('speedSelect').value + '×');
+});
+$('fullscreenBtn').addEventListener('click', function () {
+  var wrap = $('videoWrap');
+  if (document.fullscreenElement) document.exitFullscreen();
+  else if (wrap.requestFullscreen) wrap.requestFullscreen();
+  else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen();
+});
+audio.volume = 0.9; video.volume = 0.9;
+[audio, video].forEach(function (el) {
+el.addEventListener('play', updatePlayPauseBtn);
+el.addEventListener('pause', function () { updatePlayPauseBtn(); saveProgress(true); });
+el.addEventListener('timeupdate', function () {
+  $('curTime').textContent = fmtTime(media.currentTime);
+  $('durTime').textContent = fmtTime(media.duration);
+  if (isFinite(media.duration) && media.duration > 0) {
+    $('seekBar').value = String(Math.round((media.currentTime / media.duration) * 1000));
   }
   saveProgress(false);
 });
-audio.addEventListener('loadedmetadata', function () {
-  $('durTime').textContent = fmtTime(audio.duration);
+media.addEventListener('loadedmetadata', function () {
+  $('durTime').textContent = fmtTime(media.duration);
 });
-audio.addEventListener('ended', function () {
+media.addEventListener('ended', function () {
   saveProgress(true);
-  if (state.repeat === 'one') { audio.currentTime = 0; audio.play(); return; }
+  if (state.repeat === 'one') { media.currentTime = 0; media.play(); return; }
   playNext(true);
   loadRecent();
 });
-audio.addEventListener('error', function () {
-  if (!audio.src) return;
+media.addEventListener('error', function () {
+  if (!media.src) return;
   var item = currentItem();
   // One honest retry: ask the server for a converted stream if available.
   if (item && item.kind === 'track' && state.triedTranscodeFor !== item.track.id) {
     state.triedTranscodeFor = item.track.id;
-    api('/api/tracks/' + encodeURIComponent(item.track.id) + '/stream-url?transcode=1')
-      .then(function (data) { audio.src = data.url; return audio.play(); })
+    api('/api/tracks/' + encodeURIComponent(item.track.id) + '/stream-url', { method: 'POST', body: { transcode: true } })
+      .then(function (data) { media.src = data.url; return media.play(); })
       .catch(function () {
         $('playerError').textContent = 'This track could not be played in the browser' +
           (state.status && !state.status.ffmpeg ? ' and audio conversion (FFmpeg) is not available on the server.' : '.');
@@ -538,15 +624,16 @@ audio.addEventListener('error', function () {
   }
   updatePlayPauseBtn();
 });
+});
 function saveProgress(force) {
   var item = currentItem();
-  if (!item || item.kind !== 'track' || !audio.src) return;
+  if (!item || item.kind !== 'track' || !media.src) return;
   var now = Date.now();
   if (!force && now - state.lastProgressSent < 10000) return;
   state.lastProgressSent = now;
   api('/api/progress', {
     method: 'POST',
-    body: { track_id: item.track.id, position: audio.currentTime || 0, duration: isFinite(audio.duration) ? audio.duration : (item.track.duration || 0) }
+    body: { track_id: item.track.id, position: media.currentTime || 0, duration: isFinite(media.duration) ? media.duration : (item.track.duration || 0) }
   }).catch(function () { /* progress is best-effort; never interrupt playback */ });
 }
 
@@ -554,16 +641,20 @@ function saveProgress(force) {
 function addLocalFiles(files) {
   var added = 0;
   Array.prototype.forEach.call(files || [], function (file) {
-    if (file.type && file.type.indexOf('audio') !== 0 && !/\.(mp3|flac|m4a|aac|ogg|opus|wav)$/i.test(file.name)) return;
+    var isVid = (file.type && file.type.indexOf('video') === 0) ||
+      /\.(mp4|m4v|mkv|webm|avi|mov|wmv|mpg|mpeg|ts|3gp|ogv)$/i.test(file.name);
+    if (!isVid && file.type && file.type.indexOf('audio') !== 0 &&
+        !/\.(mp3|flac|m4a|aac|ogg|opus|wav)$/i.test(file.name)) return;
     state.queue.push({
       kind: 'local',
       title: file.name.replace(/\.[^.]+$/, ''),
       artist: 'File on this device',
+      mediaType: isVid ? 'video' : 'audio',
       url: URL.createObjectURL(file)
     });
     added += 1;
   });
-  if (!added) { toast('No audio files found in that selection.', true); return; }
+  if (!added) { toast('No audio or video files found in that selection.', true); return; }
   renderQueue();
   toast(added + (added === 1 ? ' file' : ' files') + ' added to the queue.');
   if (state.queueIndex === -1) playQueueIndex(state.queue.length - added, 0);
@@ -605,10 +696,10 @@ document.addEventListener('keydown', function (e) {
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
   if (!$('appView') || $('appView').hidden) return;
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
-  else if (e.key === 'ArrowRight') { audio.currentTime = Math.min((audio.duration || 0), audio.currentTime + 10); }
-  else if (e.key === 'ArrowLeft') { audio.currentTime = Math.max(0, audio.currentTime - 10); }
-  else if (e.key === 'ArrowUp') { e.preventDefault(); audio.volume = Math.min(1, audio.volume + 0.1); $('volumeBar').value = String(Math.round(audio.volume * 100)); }
-  else if (e.key === 'ArrowDown') { e.preventDefault(); audio.volume = Math.max(0, audio.volume - 0.1); $('volumeBar').value = String(Math.round(audio.volume * 100)); }
+  else if (e.key === 'ArrowRight') { media.currentTime = Math.min((media.duration || 0), media.currentTime + 10); }
+  else if (e.key === 'ArrowLeft') { media.currentTime = Math.max(0, media.currentTime - 10); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); media.volume = Math.min(1, media.volume + 0.1); $('volumeBar').value = String(Math.round(media.volume * 100)); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); media.volume = Math.max(0, media.volume - 0.1); $('volumeBar').value = String(Math.round(media.volume * 100)); }
   else if (e.key === 'n' || e.key === 'N') playNext(false);
   else if (e.key === 'p' || e.key === 'P') playPrev();
   else if (e.key === 'm' || e.key === 'M') toggleMute();
@@ -774,14 +865,17 @@ function loadFacets() {
   }).catch(function () { /* filters stay empty until a scan provides values */ });
 }
 function trackRow(t) {
-  return '<div class="track-row"><div class="track-main">' +
+  return '<div class="track-row">' +
+    (isVideo(t) ? '<img class="track-thumb" alt="" loading="lazy" src="' + esc(t.thumb_url || '') + '">' : '') +
+    '<div class="track-main">' +
     '<div class="track-title">' + esc(t.title || 'Untitled') + '</div>' +
     '<div class="track-sub">' + esc(trackSub(t)) + '</div></div>' +
     '<div class="track-actions">' +
     '<button type="button" class="btn small-btn btn-primary" data-track-play="' + esc(t.id) + '">▶ Play</button>' +
     '<button type="button" class="btn small-btn" data-track-queue="' + esc(t.id) + '">+ Queue</button>' +
     '<button type="button" class="btn small-btn" data-track-playlist="' + esc(t.id) + '">+ Playlist</button>' +
-    '<button type="button" class="btn small-btn" data-track-cast="' + esc(t.id) + '">Play on…</button>' +
+    (isVideo(t) ? '<span class="badge" title="Speakers play audio only">Video</span>'
+                : '<button type="button" class="btn small-btn" data-track-cast="' + esc(t.id) + '">Play on…</button>') +
     '</div></div>';
 }
 var trackCache = {};
@@ -793,7 +887,8 @@ function loadTracks(reset) {
   if ($('filterAlbum').value) params.set('album', $('filterAlbum').value);
   if ($('filterGenre').value) params.set('genre', $('filterGenre').value);
   if ($('filterYear').value) params.set('year', $('filterYear').value);
-  params.set('sort', $('sortSelect').value);
+  if (state.typeFilter) params.set('type', state.typeFilter);
+  params.set('sort', state.typeFilter === 'video' ? 'show' : $('sortSelect').value);
   params.set('limit', String(state.tracksLimit));
   params.set('offset', String(state.tracksOffset));
   if (reset) $('tracksList').innerHTML = '<p class="muted">Loading tracks…</p>';
@@ -818,7 +913,16 @@ $('searchInput').addEventListener('input', function () {
 ['filterArtist', 'filterAlbum', 'filterGenre', 'filterYear', 'sortSelect'].forEach(function (id) {
   $(id).addEventListener('change', function () { loadTracks(true); });
 });
-$('refreshTracksBtn').addEventListener('click', function () { loadFacets(); loadTracks(true); loadLibraries(); });
+document.querySelectorAll('[data-type-filter]').forEach(function (btn) {
+  btn.addEventListener('click', function () {
+    state.typeFilter = btn.getAttribute('data-type-filter');
+    document.querySelectorAll('[data-type-filter]').forEach(function (b) {
+      b.classList.toggle('is-on', b === btn);
+    });
+    loadTracks(true);
+  });
+});
+$('refreshTracksBtn').addEventListener('click', function () { loadFacets(); loadTracks(true); loadLibraries(); loadShows(); });
 $('loadMoreBtn').addEventListener('click', function () { loadTracks(false); });
 $('tracksList').addEventListener('click', function (e) {
   var play = e.target.closest('[data-track-play]');
@@ -835,6 +939,71 @@ $('tracksList').addEventListener('click', function (e) {
   else if (queue) { queueTrack(track, false, 0); toast('Added to queue: ' + track.title); }
   else if (playlist) openPlaylistPicker(track);
   else if (cast) openPlayOn([track.id], track.title);
+});
+
+function loadShows() {
+  return api('/api/shows').then(function (data) {
+    state.shows = data.shows || [];
+    var movies = data.movies || [];
+    state.shows.forEach(function (s) { s.episodes.forEach(function (t) { trackCache[t.id] = t; }); });
+    movies.forEach(function (t) { trackCache[t.id] = t; });
+    var html = state.shows.map(function (s, si) {
+      return '<div class="video-card"><img alt="" loading="lazy" src="' + esc(s.thumb_url || '') + '">' +
+        '<div class="video-body"><div class="track-title">' + esc(s.show) + '</div>' +
+        '<div class="track-sub">' + s.episode_count + (s.episode_count === 1 ? ' episode' : ' episodes') +
+        (s.seasons.length ? ' · Season ' + s.seasons.join(', ') : '') + '</div>' +
+        '<div class="row wrap" style="margin-top:.5rem">' +
+        '<button type="button" class="btn small-btn btn-primary" data-show-play="' + si + '">▶ Play</button>' +
+        '<button type="button" class="btn small-btn" data-show-episodes="' + si + '">Episodes</button></div>' +
+        '<div data-show-list="' + si + '" hidden>' + s.episodes.map(function (t) {
+          return '<div class="track-row"><div class="track-main"><div class="track-title">' +
+            esc((t.season ? 'S' + t.season + 'E' + t.episode + ' · ' : '') + t.title) + '</div>' +
+            '<div class="track-sub">' + esc(trackSub(t)) + '</div></div>' +
+            '<button type="button" class="btn small-btn btn-primary" data-episode-play="' + esc(t.id) + '" data-show-index="' + si + '">▶</button></div>';
+        }).join('') + '</div></div></div>';
+    }).join('') + movies.map(function (t) {
+      return '<div class="video-card"><img alt="" loading="lazy" src="' + esc(t.thumb_url || '') + '">' +
+        '<div class="video-body"><div class="track-title">' + esc(t.title) + '</div>' +
+        '<div class="track-sub">' + esc(trackSub(t)) + '</div>' +
+        '<div class="row wrap" style="margin-top:.5rem">' +
+        '<button type="button" class="btn small-btn btn-primary" data-movie-play="' + esc(t.id) + '">▶ Play</button>' +
+        '<button type="button" class="btn small-btn" data-movie-queue="' + esc(t.id) + '">+ Queue</button></div></div></div>';
+    }).join('');
+    $('showsList').innerHTML = html ||
+      '<p class="muted">No videos yet. Add a media folder with videos and scan it — movies and shows will appear here with thumbnails.</p>';
+  }).catch(function (err) { $('showsList').innerHTML = '<p class="error-text">' + esc(err.message) + '</p>'; });
+}
+$('showsList').addEventListener('click', function (e) {
+  var showPlay = e.target.closest('[data-show-play]');
+  var eps = e.target.closest('[data-show-episodes]');
+  var ep = e.target.closest('[data-episode-play]');
+  var movie = e.target.closest('[data-movie-play]');
+  var mq = e.target.closest('[data-movie-queue]');
+  if (eps) {
+    var box = document.querySelector('[data-show-list="' + eps.getAttribute('data-show-episodes') + '"]');
+    if (box) box.hidden = !box.hidden;
+    return;
+  }
+  if (showPlay || ep) {
+    var si = Number((showPlay || ep).getAttribute(showPlay ? 'data-show-play' : 'data-show-index'));
+    var show = state.shows[si];
+    if (!show) return;
+    var startAt = state.queue.length;
+    var startIndex = 0;
+    show.episodes.forEach(function (t, i) {
+      queueTrack(t, false, 0);
+      if (ep && String(t.id) === ep.getAttribute('data-episode-play')) startIndex = i;
+    });
+    playQueueIndex(startAt + startIndex, 0);
+    setArea('play');
+    return;
+  }
+  if (movie || mq) {
+    var track = trackCache[(movie || mq).getAttribute(movie ? 'data-movie-play' : 'data-movie-queue')];
+    if (!track) return;
+    queueTrack(track, !!movie, 0);
+    if (movie) setArea('play'); else toast('Added to queue: ' + track.title);
+  }
 });
 
 /* ---------- KirraMedia: playlists ---------- */
@@ -1321,7 +1490,13 @@ $('manualAddForm').addEventListener('submit', function (e) {
 
 /* ---------- Play on… picker ---------- */
 $('playOnBtn').addEventListener('click', function () {
-  var libraryItems = state.queue.filter(function (i) { return i.kind === 'track'; });
+  var libraryItems = state.queue.filter(function (i) {
+    return i.kind === 'track' && !isVideo(i.track);
+  });
+  if (!libraryItems.length && state.queue.some(function (i) { return i.track && isVideo(i.track); })) {
+    toast('Speakers play audio only — video stays on this screen. Queue a music track to use Play on…', true);
+    return;
+  }
   if (!libraryItems.length) {
     toast('Nothing to hand off yet. Queue a library track first — local files and open streams play in this app only.', true);
     return;

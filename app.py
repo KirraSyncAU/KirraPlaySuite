@@ -20,12 +20,26 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 APP_NAME = "KirraPlay Suite"
 AUDIO_EXTS = {".mp3", ".flac", ".ogg", ".oga", ".wav", ".m4a", ".aac", ".opus"}
+VIDEO_EXTS = {".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".wmv",
+              ".flv", ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".ogv"}
+MEDIA_EXTS = AUDIO_EXTS | VIDEO_EXTS
 MIME = {".mp3": "audio/mpeg", ".flac": "audio/flac", ".ogg": "audio/ogg",
         ".oga": "audio/ogg", ".opus": "audio/ogg", ".wav": "audio/wav",
-        ".m4a": "audio/mp4", ".aac": "audio/aac"}
+        ".m4a": "audio/mp4", ".aac": "audio/aac",
+        ".mp4": "video/mp4", ".m4v": "video/mp4", ".mkv": "video/x-matroska",
+        ".webm": "video/webm", ".avi": "video/x-msvideo",
+        ".mov": "video/quicktime", ".wmv": "video/x-ms-wmv",
+        ".flv": "video/x-flv", ".mpg": "video/mpeg", ".mpeg": "video/mpeg",
+        ".ts": "video/mp2t", ".m2ts": "video/mp2t", ".3gp": "video/3gpp",
+        ".ogv": "video/ogg"}
+# Containers/codecs browsers generally play directly; anything else is
+# converted on demand (progress shown) when FFmpeg is present.
+BROWSER_VIDEO_EXTS = {".mp4", ".m4v", ".webm", ".ogv"}
+BROWSER_VIDEO_CODECS = {"h264", "vp8", "vp9", "av1", "theora", ""}
+BROWSER_AUDIO_CODECS = {"aac", "mp3", "opus", "vorbis", "flac", ""}
 HOME = os.environ.get("KIRRAPLAY_HOME") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "data")
 DB_PATH = os.path.join(HOME, "kirraplaysuite.db")
@@ -56,7 +70,11 @@ CREATE TABLE IF NOT EXISTS tracks(
   title TEXT NOT NULL, artist TEXT DEFAULT '', album TEXT DEFAULT '',
   genre TEXT DEFAULT '', year INTEGER DEFAULT 0, track_no INTEGER DEFAULT 0,
   duration REAL DEFAULT 0, format TEXT DEFAULT '', size INTEGER DEFAULT 0,
-  mtime INTEGER DEFAULT 0, sample_rate INTEGER DEFAULT 0);
+  mtime INTEGER DEFAULT 0, sample_rate INTEGER DEFAULT 0,
+  media_type TEXT DEFAULT 'audio', show TEXT DEFAULT '',
+  season INTEGER DEFAULT 0, episode INTEGER DEFAULT 0,
+  width INTEGER DEFAULT 0, height INTEGER DEFAULT 0,
+  video_codec TEXT DEFAULT '', audio_codec TEXT DEFAULT '');
 CREATE INDEX IF NOT EXISTS idx_tracks_artist ON tracks(artist);
 CREATE INDEX IF NOT EXISTS idx_tracks_album ON tracks(album);
 CREATE TABLE IF NOT EXISTS playlists(
@@ -93,6 +111,18 @@ def db():
 def init_db():
     with _db_lock, db() as c:
         c.executescript(SCHEMA)
+        # Migrate pre-video databases in place (Phase 2 video support).
+        cols = {r[1] for r in c.execute("PRAGMA table_info(tracks)")}
+        for col, ddl in (("media_type", "TEXT DEFAULT 'audio'"),
+                         ("show", "TEXT DEFAULT ''"),
+                         ("season", "INTEGER DEFAULT 0"),
+                         ("episode", "INTEGER DEFAULT 0"),
+                         ("width", "INTEGER DEFAULT 0"),
+                         ("height", "INTEGER DEFAULT 0"),
+                         ("video_codec", "TEXT DEFAULT ''"),
+                         ("audio_codec", "TEXT DEFAULT ''")):
+            if col not in cols:
+                c.execute("ALTER TABLE tracks ADD COLUMN %s %s" % (col, ddl))
         row = c.execute("SELECT value FROM settings WHERE key='stream_secret'").fetchone()
         if not row:
             c.execute("INSERT INTO settings VALUES('stream_secret',?)",
@@ -380,10 +410,216 @@ def probe_duration(path):
         return 0.0
 
 def needs_transcode(track):
-    """Speaker-friendly caps: hi-res above 48 kHz or lossless WAV gets
-    converted on demand when FFmpeg is present."""
+    """Audio: speaker caps (hi-res/WAV). Video: browser cannot play it
+    directly, so convert on demand when FFmpeg is present."""
+    if (track.get("media_type") or "audio") == "video":
+        return not browser_playable(track)
     return (track.get("sample_rate") or 0) > 48000 or \
         (track.get("format") or "") in (".wav", ".aac")
+
+
+# ------------------------------------------------------------------- video
+_EP_RE = re.compile(r"(?i)\bS(\d{1,2})\s*E(\d{1,3})\b")
+_EP_ALT_RE = re.compile(r"\b(\d{1,2})x(\d{1,3})\b")
+_YEAR_RE = re.compile(r"\b(19|20)\d{2}\b")
+_JUNK_RE = re.compile(
+    r"(?i)\b(480p|720p|1080p|2160p|4k|hdr|bluray|blu-ray|web[- ]?dl|webrip|"
+    r"hdrip|dvdrip|x264|x265|h264|h265|hevc|aac|ac3|dts|proper|repack)\b.*$")
+
+def _clean_video_title(text):
+    text = re.sub(r"[._]+", " ", text or "")
+    text = _JUNK_RE.sub("", text)
+    text = re.sub(r"\(\s*\)|\[\s*\]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip(" -")
+    return text
+
+def parse_video_name(path):
+    """Offline movie/show basics from folder + filename only.
+    'Show Name/Season 1/Show.Name.S01E02.Title.mkv' -> show/season/episode;
+    'Movie Name (2024).mp4' -> title + year. Folder is the show fallback."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    folder = os.path.basename(os.path.dirname(path))
+    parent = os.path.basename(os.path.dirname(os.path.dirname(path)))
+    m = _EP_RE.search(stem) or _EP_ALT_RE.search(stem)
+    year_m = _YEAR_RE.search(stem)
+    year = int(year_m.group(0)) if year_m else 0
+    if m:
+        season, episode = int(m.group(1)), int(m.group(2))
+        show = _clean_video_title(stem[:m.start()])
+        ep_title = _clean_video_title(stem[m.end():])
+        if not show:
+            show = folder
+            if re.match(r"(?i)season\s*\d+$", folder or "") and parent:
+                show = parent
+        show = re.sub(r"(?i)\s*season\s*\d+$", "", show or "").strip()
+        title = ep_title or ("Episode %d" % episode)
+        return {"title": title, "show": show, "season": season,
+                "episode": episode, "year": year, "media_type": "video"}
+    title = _clean_video_title(_YEAR_RE.sub("", stem)) or stem
+    return {"title": title, "show": "", "season": 0, "episode": 0,
+            "year": year, "media_type": "video"}
+
+def probe_media(path):
+    """ffprobe (upstream, credited) duration + stream codecs/size."""
+    out = {"duration": 0.0, "width": 0, "height": 0, "video_codec": "",
+           "audio_codec": "", "sample_rate": 0}
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        return out
+    try:
+        r = subprocess.run(
+            [ffprobe, "-v", "error", "-show_streams", "-show_format",
+             "-of", "json", path], capture_output=True, text=True, timeout=20)
+        data = json.loads(r.stdout or "{}")
+        out["duration"] = float((data.get("format") or {}).get("duration") or 0)
+        for st in data.get("streams") or []:
+            if st.get("codec_type") == "video" and not out["video_codec"]:
+                out["video_codec"] = st.get("codec_name") or ""
+                out["width"] = int(st.get("width") or 0)
+                out["height"] = int(st.get("height") or 0)
+            elif st.get("codec_type") == "audio" and not out["audio_codec"]:
+                out["audio_codec"] = st.get("codec_name") or ""
+                out["sample_rate"] = int(st.get("sample_rate") or 0)
+    except Exception:
+        pass
+    return out
+
+def read_video_tags(path):
+    tags = parse_video_name(path)
+    probe = probe_media(path)
+    tags.update(probe)
+    tags.update({"artist": "", "album": tags.get("show") or "", "genre": "",
+                 "track_no": tags.get("episode") or 0})
+    return tags
+
+def browser_playable(track):
+    if (track.get("media_type") or "audio") != "video":
+        return True
+    return ((track.get("format") or "") in BROWSER_VIDEO_EXTS and
+            (track.get("video_codec") or "") in BROWSER_VIDEO_CODECS and
+            (track.get("audio_codec") or "") in BROWSER_AUDIO_CODECS)
+
+def sidecar_subtitles(path):
+    """Subtitle files beside the video: Name.srt, Name.en.srt, Name.vtt."""
+    folder = os.path.dirname(path)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    found = []
+    try:
+        names = sorted(os.listdir(folder))
+    except Exception:
+        return found
+    for name in names:
+        base, ext = os.path.splitext(name)
+        if ext.lower() not in (".srt", ".vtt"):
+            continue
+        if base == stem:
+            lang = ""
+        elif base.startswith(stem + "."):
+            lang = base[len(stem) + 1:]
+        else:
+            continue
+        found.append({"file": os.path.join(folder, name), "lang": lang,
+                      "label": lang.upper() if lang else "Subtitles",
+                      "format": ext.lower().lstrip(".")})
+    return found
+
+def srt_to_vtt(text):
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"(\d{2}:\d{2}:\d{2}),(\d{3})", r"\1.\2", text)
+    return "WEBVTT\n\n" + text.lstrip("\ufeff").strip() + "\n"
+
+def thumb_path(track):
+    folder = os.path.join(HOME, "thumbs")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, "%s-%s.jpg" % (track["id"], track.get("mtime") or 0))
+
+def make_thumbnail(track):
+    """One frame via FFmpeg (upstream, credited), cached under HOME."""
+    dest = thumb_path(track)
+    if os.path.isfile(dest) and os.path.getsize(dest) > 0:
+        return dest
+    ff = ffmpeg_path()
+    if not ff or not os.path.isfile(track["path"]):
+        return ""
+    at = min(10.0, max(1.0, (track.get("duration") or 0) / 2.0))
+    tmp = dest + ".tmp.jpg"
+    try:
+        subprocess.run(
+            [ff, "-v", "error", "-ss", str(at), "-i", track["path"],
+             "-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4",
+             "-y", tmp], capture_output=True, timeout=30, check=True)
+        os.replace(tmp, dest)
+        return dest
+    except Exception:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+        return ""
+
+# Transcode-on-demand jobs (browser-incompatible video -> cached MP4).
+_transcodes = {}
+_transcodes_lock = threading.Lock()
+
+def transcode_cache_path(track):
+    folder = os.path.join(HOME, "transcodes")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, "%s-%s.mp4" % (track["id"], track.get("mtime") or 0))
+
+def transcode_state(track):
+    dest = transcode_cache_path(track)
+    with _transcodes_lock:
+        job = dict(_transcodes.get(track["id"]) or {})
+    if os.path.isfile(dest) and os.path.getsize(dest) > 0 and \
+            job.get("status") != "running":
+        return {"status": "ready", "progress": 100, "ready": True}
+    if job:
+        job["ready"] = job.get("status") == "ready"
+        return job
+    return {"status": "idle", "progress": 0, "ready": False}
+
+def start_transcode(track):
+    state = transcode_state(track)
+    if state["ready"] or state["status"] == "running":
+        return state
+    if not ffmpeg_path():
+        return {"status": "error", "progress": 0, "ready": False,
+                "error": "Conversion (FFmpeg) is not available on the server."}
+    job = {"status": "running", "progress": 0, "ready": False}
+    with _transcodes_lock:
+        _transcodes[track["id"]] = job
+    threading.Thread(target=_run_transcode, args=(dict(track), job),
+                     daemon=True).start()
+    return dict(job)
+
+def _run_transcode(track, job):
+    dest = transcode_cache_path(track)
+    tmp = dest + ".part.mp4"
+    duration = float(track.get("duration") or 0)
+    cmd = [ffmpeg_path(), "-v", "error", "-i", track["path"],
+           "-map", "0:v:0", "-map", "0:a:0?",
+           "-codec:v", "libx264", "-preset", "veryfast", "-crf", "21",
+           "-pix_fmt", "yuv420p", "-codec:a", "aac", "-b:a", "160k",
+           "-movflags", "+faststart", "-progress", "pipe:2", "-y", tmp]
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True)
+        for line in proc.stderr:
+            m = re.match(r"out_time_ms=(\d+)", line.strip())
+            if m and duration > 0:
+                job["progress"] = min(99, int(
+                    int(m.group(1)) / 1_000_000 / duration * 100))
+        if proc.wait() != 0 or not os.path.isfile(tmp):
+            raise RuntimeError("conversion failed")
+        os.replace(tmp, dest)
+        job.update(status="ready", progress=100, ready=True)
+    except Exception as exc:
+        job.update(status="error", ready=False,
+                   error="Could not convert this video (%s)." % exc)
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
 
 # --------------------------------------------------------------- libraries
 _scans = {}
@@ -392,7 +628,8 @@ _scans_lock = threading.Lock()
 def start_scan(library_id):
     scan_id = secrets.token_hex(6)
     state = {"id": scan_id, "library_id": library_id, "status": "running",
-             "found": 0, "added": 0, "updated": 0, "removed": 0,
+             "found": 0, "found_audio": 0, "found_video": 0,
+             "added": 0, "updated": 0, "removed": 0,
              "errors": [], "done": False}
     with _scans_lock:
         _scans[scan_id] = state
@@ -426,34 +663,45 @@ def _run_scan(library_id, state):
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]
             for name in sorted(filenames):
                 ext = os.path.splitext(name)[1].lower()
-                if ext not in AUDIO_EXTS:
+                if ext not in MEDIA_EXTS:
                     continue
                 path = os.path.join(dirpath, name)
                 seen.add(path)
                 state["found"] += 1
+                state["found_video" if ext in VIDEO_EXTS else "found_audio"] += 1
                 try:
                     st = os.stat(path)
                     old = existing.get(path)
                     if old and old["size"] == st.st_size and \
                             old["mtime"] == int(st.st_mtime):
                         continue                      # unchanged: skip re-read
-                    tags = read_tags(path)
+                    tags = read_video_tags(path) if ext in VIDEO_EXTS else read_tags(path)
                     with _db_lock, db() as c:
+                        vals = (library_id, path, tags["title"], tags["artist"],
+                                tags["album"], tags["genre"], tags["year"],
+                                tags["track_no"], tags["duration"], ext,
+                                st.st_size, int(st.st_mtime),
+                                tags.get("sample_rate") or 0,
+                                tags.get("media_type") or "audio",
+                                tags.get("show") or "",
+                                tags.get("season") or 0,
+                                tags.get("episode") or 0,
+                                tags.get("width") or 0,
+                                tags.get("height") or 0,
+                                tags.get("video_codec") or "",
+                                tags.get("audio_codec") or "")
                         c.execute(
                             "INSERT INTO tracks(library_id,path,title,artist,album,"
-                            "genre,year,track_no,duration,format,size,mtime,sample_rate)"
-                            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                            "genre,year,track_no,duration,format,size,mtime,"
+                            "sample_rate,media_type,show,season,episode,width,"
+                            "height,video_codec,audio_codec)"
+                            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
                             " ON CONFLICT(path) DO UPDATE SET library_id=?,title=?,"
                             "artist=?,album=?,genre=?,year=?,track_no=?,duration=?,"
-                            "format=?,size=?,mtime=?,sample_rate=?",
-                            (library_id, path, tags["title"], tags["artist"],
-                             tags["album"], tags["genre"], tags["year"],
-                             tags["track_no"], tags["duration"], ext,
-                             st.st_size, int(st.st_mtime), tags["sample_rate"],
-                             library_id, tags["title"], tags["artist"],
-                             tags["album"], tags["genre"], tags["year"],
-                             tags["track_no"], tags["duration"], ext,
-                             st.st_size, int(st.st_mtime), tags["sample_rate"]))
+                            "format=?,size=?,mtime=?,sample_rate=?,media_type=?,"
+                            "show=?,season=?,episode=?,width=?,height=?,"
+                            "video_codec=?,audio_codec=?",
+                            vals + vals[:1] + vals[2:])
                     state["updated" if old else "added"] += 1
                 except Exception as exc:
                     state["errors"].append({"file": path, "reason": str(exc)})
@@ -474,7 +722,15 @@ def _run_scan(library_id, state):
 
 def track_dict(row):
     d = dict(row)
-    d.pop("path", None)
+    path = d.pop("path", "")
+    d.setdefault("media_type", "audio")
+    if d["media_type"] == "video":
+        d["browser_playable"] = browser_playable(d)
+        d["needs_transcode"] = needs_transcode(d)
+        d["subtitles"] = [{"lang": s["lang"], "label": s["label"],
+                           "url": "/api/tracks/%s/subtitles/%d.vtt" % (d["id"], i)}
+                          for i, s in enumerate(sidecar_subtitles(path))]
+        d["thumb_url"] = "/api/tracks/%s/thumb" % d["id"]
     return d
 
 def get_track(track_id):
@@ -870,7 +1126,13 @@ def poll_rooms(devices):
         return list(ex.map(poll_room, devices))
 
 def cast_play(dev, track, base_url, user_id):
-    """Point the speaker at a signed stream URL and press play."""
+    """Point the speaker at a signed stream URL and press play.
+    Speakers are audio-only here: video hand-off is refused plainly
+    rather than pretending a speaker can show picture."""
+    if (track.get("media_type") or "audio") == "video":
+        raise ValueError(
+            "Speakers play audio only — video stays in KirraPlay on this "
+            "screen. Pick a music track to play on a speaker.")
     transcode = needs_transcode(track) and bool(ffmpeg_path())
     uri = stream_url(base_url, track["id"], transcode)
     mime = "audio/mpeg" if transcode else MIME.get(track.get("format"), "audio/mpeg")
@@ -1074,12 +1336,23 @@ class Handler(BaseHTTPRequestHandler):
         track = get_track(track_id)
         if not track or not os.path.isfile(track["path"]):
             return self.send_error_json(404, "That file is no longer there")
+        if transcode and (track.get("media_type") or "audio") == "video":
+            state = transcode_state(track)
+            if state["ready"]:
+                return self.stream_file(
+                    track, path=transcode_cache_path(track),
+                    content_type="video/mp4")
+            start_transcode(track)
+            return self.send_error_json(
+                409, "This video is being converted for your browser — "
+                     "progress is shown in the player.")
         if transcode and ffmpeg_path():
             return self.stream_transcoded(track)
         return self.stream_file(track)
 
-    def stream_file(self, track):
-        size = os.path.getsize(track["path"])
+    def stream_file(self, track, path=None, content_type=None):
+        path = path or track["path"]
+        size = os.path.getsize(path)
         start, end = 0, size - 1
         range_header = self.headers.get("Range") or ""
         m = re.match(r"bytes=(\d*)-(\d*)", range_header)
@@ -1099,7 +1372,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
         self.send_response(206 if partial else 200)
-        self.send_header("Content-Type",
+        self.send_header("Content-Type", content_type or
                          MIME.get(track["format"], "application/octet-stream"))
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
@@ -1107,7 +1380,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Range",
                              "bytes %d-%d/%d" % (start, end, size))
         self.end_headers()
-        with open(track["path"], "rb") as f:
+        with open(path, "rb") as f:
             f.seek(start)
             remaining = end - start + 1
             while remaining > 0:
@@ -1254,14 +1527,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(state)
         if path == "/api/tracks":
             return self.api_tracks(qs)
+        if path == "/api/shows":
+            return self.api_shows(qs)
+        m = re.match(r"^/api/tracks/(\d+)/thumb$", path)
+        if m:
+            return self.api_thumb(int(m.group(1)))
+        m = re.match(r"^/api/tracks/(\d+)/subtitles/(\d+)\.vtt$", path)
+        if m:
+            return self.api_subtitle(int(m.group(1)), int(m.group(2)))
+        m = re.match(r"^/api/tracks/(\d+)/transcode$", path)
+        if m:
+            track = get_track(int(m.group(1)))
+            if not track:
+                return self.send_error_json(404, "Track not found")
+            return self.send_json(transcode_state(track))
         if path == "/api/facets":
             with db() as c:
                 facets = {}
                 for key, col in (("artists", "artist"), ("albums", "album"),
-                                 ("genres", "genre"), ("years", "year")):
+                                 ("genres", "genre"), ("years", "year"),
+                                 ("shows", "show")):
                     facets[key] = [r[0] for r in c.execute(
                         "SELECT DISTINCT %s FROM tracks WHERE %s<>'' AND %s<>0"
                         " ORDER BY %s" % (col, col, col, col))]
+                facets["types"] = {r[0]: r[1] for r in c.execute(
+                    "SELECT COALESCE(media_type,'audio'), COUNT(*) FROM tracks"
+                    " GROUP BY media_type")}
             return self.send_json(facets)
         m = re.match(r"^/api/tracks/(\d+)/stream-url$", path)
         if m:
@@ -1376,12 +1667,95 @@ class Handler(BaseHTTPRequestHandler):
         return self.send_json({"path": path, "parent": parent, "dirs": dirs,
                                "roots": roots})
 
+    def api_shows(self, qs):
+        """Movie/show grouping basics: episodes grouped by show + season;
+        movies (video with no show) listed separately."""
+        q = qs.get("q", [""])[0].strip()
+        clause, args = "", []
+        if q:
+            clause = " AND (show LIKE ? OR title LIKE ?)"
+            args = ["%" + q + "%"] * 2
+        with db() as c:
+            rows = c.execute(
+                "SELECT * FROM tracks WHERE media_type='video'" + clause +
+                " ORDER BY show COLLATE NOCASE, season, episode, title",
+                args).fetchall()
+        shows, movies = {}, []
+        for r in rows:
+            t = track_dict(r)
+            if t.get("show"):
+                show = shows.setdefault(t["show"], {
+                    "show": t["show"], "episodes": [], "seasons": [],
+                    "thumb_url": t.get("thumb_url", "")})
+                show["episodes"].append(t)
+                if t.get("season") and t["season"] not in show["seasons"]:
+                    show["seasons"].append(t["season"])
+            else:
+                movies.append(t)
+        for show in shows.values():
+            show["seasons"].sort()
+            show["episode_count"] = len(show["episodes"])
+        return self.send_json({"shows": sorted(shows.values(),
+                                               key=lambda x: x["show"].lower()),
+                               "movies": movies})
+
+    def api_thumb(self, track_id):
+        track = get_track(track_id)
+        if not track or (track.get("media_type") or "audio") != "video":
+            return self.send_error_json(404, "No thumbnail for that item")
+        dest = make_thumbnail(track)
+        if dest:
+            with open(dest, "rb") as f:
+                body = f.read()
+            ctype = "image/jpeg"
+        else:
+            body = (b'<svg xmlns="http://www.w3.org/2000/svg" width="480" '
+                    b'height="270"><rect width="100%" height="100%" '
+                    b'fill="#241a3d"/><text x="50%" y="52%" fill="#cbb8ff" '
+                    b'font-family="sans-serif" font-size="28" '
+                    b'text-anchor="middle">KirraPlay video</text></svg>')
+            ctype = "image/svg+xml"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def api_subtitle(self, track_id, index):
+        track = get_track(track_id)
+        if not track:
+            return self.send_error_json(404, "Track not found")
+        subs = sidecar_subtitles(track["path"])
+        if index >= len(subs):
+            return self.send_error_json(404, "Subtitle not found")
+        sub = subs[index]
+        with open(sub["file"], "rb") as f:
+            text = f.read().decode("utf-8", "replace")
+        body = (text if sub["format"] == "vtt" else srt_to_vtt(text)).encode()
+        if not body.startswith(b"WEBVTT"):
+            body = b"WEBVTT\n\n" + body
+        self.send_response(200)
+        self.send_header("Content-Type", "text/vtt; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def api_tracks(self, qs):
         where, args = [], []
         q = qs.get("q", [""])[0].strip()
         if q:
-            where.append("(title LIKE ? OR artist LIKE ? OR album LIKE ?)")
-            args += ["%" + q + "%"] * 3
+            where.append("(title LIKE ? OR artist LIKE ? OR album LIKE ?"
+                         " OR show LIKE ?)")
+            args += ["%" + q + "%"] * 4
+        mtype = qs.get("type", [""])[0]
+        if mtype in ("audio", "video"):
+            where.append("COALESCE(media_type,'audio')=?")
+            args.append(mtype)
+        show = qs.get("show", [""])[0]
+        if show:
+            where.append("show=?")
+            args.append(show)
         for param, col in (("artist", "artist"), ("album", "album"),
                            ("genre", "genre")):
             val = qs.get(param, [""])[0]
@@ -1397,7 +1771,10 @@ class Handler(BaseHTTPRequestHandler):
                  "artist": "artist COLLATE NOCASE, album COLLATE NOCASE, track_no, title",
                  "album": "album COLLATE NOCASE, track_no, title",
                  "year": "year DESC, artist COLLATE NOCASE, album COLLATE NOCASE",
-                 "recent": "id DESC"}.get(sort, "artist COLLATE NOCASE")
+                 "recent": "id DESC",
+                 "show": "show COLLATE NOCASE, season, episode, title",
+                 "duration": "duration DESC"}.get(
+                     sort, "artist COLLATE NOCASE")
         limit = min(int(qs.get("limit", ["200"])[0] or 200), 1000)
         offset = int(qs.get("offset", ["0"])[0] or 0)
         clause = (" WHERE " + " AND ".join(where)) if where else ""
@@ -1467,6 +1844,14 @@ class Handler(BaseHTTPRequestHandler):
                 "transcoded": bool(transcode and ffmpeg_path()),
                 "needs_transcode": needs_transcode(track),
                 "ffmpeg": bool(ffmpeg_path())})
+        m = re.match(r"^/api/tracks/(\d+)/transcode$", path)
+        if m:
+            track = get_track(int(m.group(1)))
+            if not track:
+                return self.send_error_json(404, "Track not found")
+            if (track.get("media_type") or "audio") != "video":
+                return self.send_error_json(400, "Only video needs conversion")
+            return self.send_json(start_transcode(track))
         if path == "/api/libraries":
             if not self.require_admin():
                 return

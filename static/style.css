@@ -148,3 +148,13 @@ input[type="range"]{flex:1;padding:0;accent-color:var(--accent);min-height:44px}
   .track-actions{justify-content:flex-start}
   .main{padding:.7rem}
 }
+
+/* Video (Phase 2) */
+.video-wrap{margin:.6rem auto;max-width:960px}
+.video-wrap video{width:100%;max-height:62vh;background:#000;border-radius:14px}
+.video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:1rem}
+.video-card{background:var(--surface2);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.video-card img{width:100%;aspect-ratio:16/9;object-fit:cover;display:block;background:#241a3d}
+.video-card .video-body{padding:.6rem .7rem}
+.speed-label{display:inline-flex;align-items:center;gap:.35rem}
+.track-thumb{width:96px;aspect-ratio:16/9;object-fit:cover;border-radius:8px;flex:none}
