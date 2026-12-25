@@ -77,11 +77,26 @@ function api(path, options) {
       if (text) { try { data = JSON.parse(text); } catch (e) { data = null; } }
       if (!res.ok) {
         var msg = (data && data.error) || ('Request failed (' + res.status + ')');
-        if (res.status === 401 && state.user) { showLogin(); }
-        throw new Error(msg);
+        var err = new Error(msg);
+        err.status = res.status;
+        /* Any 401 (session missing/expired) returns to the landing
+           screen and clears loading states — never leave the app shell
+           or a modal spinning. Login/setup 401s are wrong-credential
+           answers shown in their own form, so they are excluded. */
+        var authAttempt = path.indexOf('/api/login') === 0 ||
+          path.indexOf('/api/setup') === 0 || path.indexOf('/api/status') === 0;
+        if (res.status === 401 && !authAttempt && !options.allow401) {
+          showLogin('Please sign in first — your session is not active.');
+        }
+        throw err;
       }
       return data;
     });
+  }).catch(function (err) {
+    if (err && err.name === 'AbortError') {
+      throw new Error('That took too long and was stopped. Check the server is running, then try again.');
+    }
+    throw err;
   });
 }
 function busy(btn, label) {
@@ -129,6 +144,7 @@ $('themeToggle').addEventListener('click', function () {
 
 /* ---------- navigation ---------- */
 function setArea(area) {
+  if (!state.user) { showLogin('Please sign in first — your session is not active.'); return; }
   state.area = area;
   ['play', 'media', 'cast', 'help'].forEach(function (a) {
     $('area-' + a).hidden = a !== area;
@@ -185,11 +201,26 @@ function showOnly(id) {
   $('loginView').hidden = id !== 'loginView';
   $('appView').hidden = id !== 'appView';
 }
-function showLogin() {
+function closeAllModals() {
+  ['folderModal', 'playlistModal', 'playOnModal'].forEach(function (id) {
+    var el = $(id); if (el) el.hidden = true;
+  });
+  closeSideNav();
+  /* Clear any loading placeholders so nothing spins behind landing. */
+  if ($('playOnList')) $('playOnList').innerHTML = '';
+  if ($('folderList')) $('folderList').innerHTML = '';
+  state.playOn = null;
+}
+function showLogin(message) {
   state.user = null;
   $('userChip').hidden = true;
   $('logoutBtn').hidden = true;
+  $('topNav').hidden = true;
+  $('menuBtn').hidden = true;
+  closeAllModals();
   stopCastPolling();
+  var lm = $('landingMessage');
+  if (lm) lm.textContent = message || '';
   var oidc = !!(state.status && state.status.oidc_enabled);
   var needsSetup = !!(state.status && state.status.needs_setup);
   $('oidcBtn').hidden = !oidc;
@@ -200,9 +231,18 @@ function showLogin() {
   $('setupChoice').hidden = !needsSetup;
   $('loginForm').hidden = needsSetup;
   showOnly('loginView');
+  if (!state.status) {
+    api('/api/status').then(function (status) {
+      state.status = status;
+      if (!state.user) showLogin(message);
+    }).catch(function () { /* landing already shown with message */ });
+  }
 }
 function enterApp() {
   var u = state.user;
+  if (!u) { showLogin('Please sign in first — your session is not active.'); return; }
+  $('topNav').hidden = false;
+  $('menuBtn').hidden = false;
   $('userChip').hidden = false;
   $('userChip').textContent = u.username + (u.is_admin ? ' · admin' : '');
   $('logoutBtn').hidden = false;
@@ -224,7 +264,7 @@ function boot() {
     state.user = status.user || null;
     updateHelpStatus();
     applyMode();
-    if (!state.user) { showLogin(); }
+    if (!state.user || status.needs_setup) { showLogin(); }
     else { enterApp(); }
   }).catch(function (err) {
     $('bootLoading').textContent = 'Could not reach the KirraPlay Suite server: ' + err.message + ' — check the server is running, then reload.';
@@ -315,6 +355,7 @@ function refreshStatusThenEnter() {
 
 /* ---------- folder picker (browse only — never type a path) ---------- */
 function openFolderPicker(mode) {
+  if (!state.user) { showLogin('Please sign in first — your session is not active.'); return; }
   state.folder.mode = mode;
   $('folderNameInput').value = mode === 'wizard' ? 'Music' : '';
   $('folderModal').hidden = false;
@@ -326,7 +367,7 @@ $('folderModal').addEventListener('click', function (e) { if (e.target === $('fo
 
 function browseFolder(path) {
   $('folderList').innerHTML = '<p class="muted">Loading folders…</p>';
-  api('/api/browse?path=' + encodeURIComponent(path || ''))
+  api('/api/browse?path=' + encodeURIComponent(path || ''), { timeout: 10000 })
     .then(function (data) {
       state.folder.path = data.path || '';
       state.folder.parent = (data.parent === undefined ? null : data.parent);
@@ -1464,7 +1505,11 @@ function loadRooms(quiet) {
     return data;
   }).catch(function (err) {
     $('castStatus').textContent = 'Could not load rooms — ' + err.message + ' Tap Discover to retry.';
-    if (!quiet) $('roomsList').innerHTML = '<p class="error-text">' + esc(err.message) + '</p>';
+    if (!quiet || /Loading rooms/.test($('roomsList').innerHTML)) {
+      $('roomsList').innerHTML = '<p class="error-text">Could not load rooms: ' + esc(err.message) +
+        '</p><p class="muted">Tap Discover to try again.</p>';
+    }
+    return null;
   });
 }
 function renderDiagnostics() {
@@ -1842,6 +1887,7 @@ $('playOnBtn').addEventListener('click', function () {
              'Current queue (' + libraryItems.length + (libraryItems.length === 1 ? ' track' : ' tracks') + ')', start);
 });
 function openPlayOn(trackIds, title, startIndex) {
+  if (!state.user) { showLogin('Please sign in first — your session is not active.'); return; }
   var first = trackCache[trackIds[0]];
   state.playOn = { trackIds: trackIds, title: title, startIndex: startIndex || 0,
                    video: !!(first && isVideo(first)) };
@@ -1849,7 +1895,11 @@ function openPlayOn(trackIds, title, startIndex) {
   $('playOnSubtitle').textContent = title;
   $('playOnModal').hidden = false;
   $('playOnList').innerHTML = '<p class="muted">Loading rooms…</p>';
-  loadRooms(true).then(function () {
+  loadRooms(true).then(function (result) {
+    if (result === null) {
+      $('playOnList').innerHTML = '<p class="error-text">Could not load rooms. Check you are signed in and the server is running, then close this and try again.</p>';
+      return;
+    }
     if (!state.rooms.length && !(state.kirraRooms || []).length) {
       $('playOnList').innerHTML = '<p class="muted">No speakers or TVs found yet.</p>' +
         '<button type="button" class="btn btn-primary" id="playOnGoCast">Open KirraCast to discover devices</button>';

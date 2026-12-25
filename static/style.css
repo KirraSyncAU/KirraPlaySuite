@@ -10,6 +10,10 @@ html[data-theme="light"]{
   --danger:#b91c1c; --danger-bg:#fdecec; --ok:#047857; --shadow:0 10px 30px rgba(20,40,70,.12);
 }
 *{box-sizing:border-box}
+/* hidden must always win: author display:flex on modals/nav otherwise
+   overrides the UA [hidden] rule and shows them before sign-in
+   (Rasel stuck 'Loading rooms/folders' screenshot, 26 Dec 2026). */
+[hidden]{display:none!important}
 html,body{margin:0;padding:0}
 body{background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;min-height:100vh;display:flex;flex-direction:column}
 button,input,select{font:inherit;color:inherit}

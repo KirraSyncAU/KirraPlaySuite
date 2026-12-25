@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — landing/auth loading fix
+
+- Fixed stuck “Loading rooms…” / “Loading folders…” modals before
+  sign-in: `[hidden]` now always wins over modal `display:flex`.
+- Before setup / when signed out, only the landing shows (setup
+  wizard, KirraNAS SSO, or app login); any API 401 closes modals,
+  clears loading states and returns to landing with a plain message.
+- Rooms/folders loading always resolves to content, empty or error
+  within its timeout. Shell cache v8.
+
 ## 0.5.0 — Phase 2 step 4: Suite bundle & standalone apps
 
 - Standalone modes: `KIRRAPLAY_MODE=play|media|cast|suite` (or
