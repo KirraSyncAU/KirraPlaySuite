@@ -62,6 +62,11 @@ function api(path, options) {
     init.headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(options.body);
   }
+  if (window.AbortController) {
+    var ctl = new AbortController();
+    init.signal = ctl.signal;
+    setTimeout(function () { ctl.abort(); }, options.timeout || 20000);
+  }
   return fetch(path, init).then(function (res) {
     return res.text().then(function (text) {
       var data = null;
@@ -1025,6 +1030,7 @@ function loadRooms(quiet) {
     renderRooms();
     return data;
   }).catch(function (err) {
+    $('castStatus').textContent = 'Could not load rooms — ' + err.message + ' Tap Discover speakers to retry.';
     if (!quiet) $('roomsList').innerHTML = '<p class="error-text">' + esc(err.message) + '</p>';
   });
 }
