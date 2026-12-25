@@ -86,8 +86,12 @@ your own network. Online metadata lookup is off by default.
 In **KirraPlay → YouTube**, paste a video or playlist link and tap
 **Fetch details** (title, thumbnail, duration, and playlist entries).
 
-- **Watch here** plays it in YouTube's embedded player. Some owners
-  switch embedding off; those videos say so in the player.
+- **Watch here** streams it in the KirraPlay player via your server
+  (up to 1080p), so videos with embedding switched off still play.
+  Combined audio+video streams seek normally; separate streams are
+  combined live and seeking restarts at that point. The embedded
+  player is only a fallback if streaming is unavailable. Expired
+  stream links refresh automatically once, keeping your place.
 - **Download** saves it into a library folder you choose (browse and
   select with **Add folder…**, or use the Downloads folder). Choose
   quality: best, 2160p/1440p/1080p/720p/480p/360p, or audio-only
@@ -100,6 +104,10 @@ In **KirraPlay → YouTube**, paste a video or playlist link and tap
   shows progress %, speed and ETA; any download can be cancelled.
   Finished downloads are scanned into KirraMedia automatically, and
   history stays until you clear it.
+- If a download fails, the job shows the exact yt-dlp error in its
+  log. Current YouTube also needs a JavaScript runtime (**deno** or
+  **node**) on the server for its challenge checks; without one,
+  formats can come back missing even for ordinary videos.
 - Downloads need the **yt-dlp** tool on the server. If it is missing,
   an admin sees an **Install downloader** button that installs it into
   the KirraPlay data folder with progress — never silently. You can

@@ -29,7 +29,7 @@ else.
 | Name | KirraPlay Suite |
 | Tagline | Your music, played anywhere in the house — player, library and casting in one bundle. |
 | Category | Media |
-| Version | 0.6.0 |
+| Version | 0.7.0 |
 | Port | 8772 (HTTPS 8482 via KirraNAS proxy) |
 | Health endpoint | `GET /api/status` |
 | Installed by default | No — user chooses it |

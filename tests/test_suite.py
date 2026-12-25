@@ -39,7 +39,7 @@ class ModeTest(unittest.TestCase):
         self.assertEqual(st["mode"], "suite")
         self.assertEqual(st["areas"], ["play", "media", "cast"])
         self.assertEqual(st["default_area"], "play")
-        self.assertEqual(st["version"], "0.6.0")
+        self.assertEqual(st["version"], "0.7.0")
 
     def test_standalone_cast_mode(self):
         st = self.run_mode("cast", 18782)
@@ -54,10 +54,10 @@ class ModeTest(unittest.TestCase):
 
 class PackagingTest(unittest.TestCase):
     def test_version_consistent(self):
-        self.assertEqual(read("VERSION").strip(), "0.6.0")
-        self.assertIn('VERSION = "0.6.0"', read("app.py"))
+        self.assertEqual(read("VERSION").strip(), "0.7.0")
+        self.assertIn('VERSION = "0.7.0"', read("app.py"))
         bundle = json.loads(read("kirranas-bundle.json"))
-        self.assertEqual(bundle["version"], "0.6.0")
+        self.assertEqual(bundle["version"], "0.7.0")
 
     def test_bundle_contract(self):
         b = json.loads(read("kirranas-bundle.json"))

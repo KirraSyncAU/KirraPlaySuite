@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """YouTube watch & download, with a mocked yt-dlp (no real downloads)."""
-import http.cookiejar, json, os, stat, subprocess, sys, tempfile
+import http.cookiejar, http.server, json, os, stat, subprocess, sys, tempfile, threading
 import time, unittest, urllib.error, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -26,12 +26,22 @@ if "--dump-single-json" in args:
             "uploader": "Tester",
             "thumbnail": "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
             "formats": [
-                {"format_id": "140", "vcodec": "none", "acodec": "mp4a",
+                {"format_id": "140", "vcodec": "none", "acodec": "mp4a.40.2",
+                 "ext": "m4a", "protocol": "https", "abr": 128,
+                 "url": os.environ.get("KP_TEST_UPSTREAM", "") + "/audio",
                  "filesize": 3000000},
+                {"format_id": "22", "vcodec": "avc1.64001F",
+                 "acodec": "mp4a.40.2", "ext": "mp4", "protocol": "https",
+                 "height": 720,
+                 "url": os.environ.get("KP_TEST_UPSTREAM", "") + "/combined",
+                 "filesize_approx": 23000000},
                 {"format_id": "136", "vcodec": "avc1", "acodec": "none",
                  "height": 720, "filesize_approx": 20000000},
-                {"format_id": "137", "vcodec": "avc1", "acodec": "none",
-                 "height": 1080, "filesize": 40000000},
+                {"format_id": "137", "vcodec": "avc1.640028",
+                 "acodec": "none", "ext": "mp4", "protocol": "https",
+                 "height": 1080,
+                 "url": os.environ.get("KP_TEST_UPSTREAM", "") + "/video",
+                 "filesize": 40000000},
                 {"format_id": "248", "vcodec": "vp9", "acodec": "none",
                  "height": 1080, "filesize_approx": 30000000},
                 {"format_id": "313", "vcodec": "vp9", "acodec": "none",
@@ -66,7 +76,9 @@ class StaticYouTubeTest(unittest.TestCase):
     def test_ui_present_no_competitor_branding(self):
         html = read("static", "index.html")
         for el in ("youtubeCard", "ytUrlInput", "ytFormat", "ytLibrary",
-                   "ytDownloads", "ytFrame", "ytEstimate", "ytFilename"):
+                   "ytDownloads", "ytFrame", "ytEstimate", "ytFilename",
+                   "addLibraryBtn", "addLibraryBtnTop",
+                   "addLibraryBtnHome"):
             self.assertIn('id="%s"' % el, html)
         for opt in ("2160", "1440", "1080", "720", "480", "360",
                     "audio-mp3", "audio-m4a", "audio-opus"):
@@ -76,7 +88,35 @@ class StaticYouTubeTest(unittest.TestCase):
         for name in ("app.py", "static/app.js", "static/index.html",
                      "README.md", "docs/USER-GUIDE.md"):
             self.assertNotIn("metube", read(name).lower(), name)
-        self.assertIn("kirraplay-suite-shell-v9", read("static", "sw.js"))
+        self.assertIn("kirraplay-suite-shell-v11", read("static", "sw.js"))
+        js = read("static", "app.js")
+        self.assertIn("/api/youtube/stream", js)   # stream first
+        self.assertIn("ytWatchEmbed", js)          # embed fallback only
+        self.assertIn("data-add-library", js)      # empty-state CTA
+
+
+class _UpstreamHandler(http.server.BaseHTTPRequestHandler):
+    BODY = b"\x00\x00\x00\x18ftypmp42" + b"x" * 5000
+    def log_message(self, *args):
+        pass
+    def do_GET(self):
+        rng = self.headers.get("Range") or ""
+        if rng.startswith("bytes="):
+            lo, _, hi = rng[6:].partition("-")
+            start = int(lo or 0)
+            end = int(hi) if hi else len(self.BODY) - 1
+            body = self.BODY[start:end + 1]
+            self.send_response(206)
+            self.send_header("Content-Range", "bytes %d-%d/%d"
+                             % (start, end, len(self.BODY)))
+        else:
+            body = self.BODY
+            self.send_response(200)
+        self.send_header("Content-Type", "video/mp4")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Accept-Ranges", "bytes")
+        self.end_headers()
+        self.wfile.write(body)
 
 
 class LiveYouTubeTest(unittest.TestCase):
@@ -88,8 +128,14 @@ class LiveYouTubeTest(unittest.TestCase):
         with open(fake, "w") as f:
             f.write(FAKE_YTDLP)
         os.chmod(fake, os.stat(fake).st_mode | stat.S_IEXEC)
+        cls.upstream = http.server.ThreadingHTTPServer(
+            ("127.0.0.1", 0), _UpstreamHandler)
+        threading.Thread(target=cls.upstream.serve_forever,
+                         daemon=True).start()
         env = dict(os.environ, KIRRAPLAY_HOME=cls.home,
-                   KIRRAPLAY_YTDLP=fake)
+                   KIRRAPLAY_YTDLP=fake, KIRRAPLAY_YT_STREAM_ALLOW_LOCAL="1",
+                   KP_TEST_UPSTREAM="http://127.0.0.1:%d"
+                   % cls.upstream.server_address[1])
         cls.proc = subprocess.Popen(
             [sys.executable, os.path.join(ROOT, "app.py"),
              "--port", str(PORT), "--host", "127.0.0.1"],
@@ -215,6 +261,26 @@ class LiveYouTubeTest(unittest.TestCase):
         self.call("POST", "/api/youtube/downloads/%d/cancel" % job_id, {})
         job = self.wait_status(job_id, ("cancelled",))
         self.assertEqual(job["status"], "cancelled")
+
+    def test_watch_stream_proxy_range(self):
+        data = self.call("POST", "/api/youtube/stream", {
+            "url": "https://youtu.be/dQw4w9WgXcQ", "format": "720"})
+        self.assertEqual(data["mode"], "direct")
+        self.assertEqual(data["height"], 720)
+        self.assertTrue(data["stream_url"].startswith("/yt-stream/"))
+        req = urllib.request.Request(
+            BASE + data["stream_url"], headers={"Range": "bytes=10-99"})
+        with self.opener.open(req, timeout=30) as resp:
+            self.assertEqual(resp.status, 206)
+            self.assertIn("bytes 10-", resp.headers["Content-Range"])
+            self.assertEqual(len(resp.read()), 90)
+        bad = self.call("POST", "/api/youtube/stream", {
+            "url": "https://www.youtube.com/playlist?list=PLtest123456",
+            "format": "720"}) if False else None
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            self.call("POST", "/api/youtube/stream", {
+                "url": "https://example.com/watch?v=dQw4w9WgXcQ"})
+        self.assertEqual(ctx.exception.code, 400)
 
     def test_clear_history(self):
         self.call("DELETE", "/api/youtube/downloads")

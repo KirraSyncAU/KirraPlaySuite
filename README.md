@@ -11,7 +11,7 @@ KirraPlay Suite is three apps in one bundle, made to work together:
 - **KirraCast** — discover and cast. Find network speakers and TVs on your
   home network and send music to them.
 
-Version **0.6.0** (Phase 2 complete, plus YouTube watch & download). It runs on a Linux computer, a NAS, or a small
+Version **0.7.0** (Phase 2 complete, plus YouTube watch & download). It runs on a Linux computer, a NAS, or a small
 home server. Everything stays on your own machine and your own network.
 Online metadata lookup is **off by default** — nothing about your library is
 sent anywhere unless you turn that on yourself.
@@ -84,8 +84,10 @@ it in the App Store, native or Docker.
 
 ## YouTube — watch & download
 
-Paste a YouTube video or playlist link in KirraPlay: watch it in the
-embedded player, or download it into a library folder you choose
+Paste a YouTube video or playlist link in KirraPlay: watch it streamed
+in the KirraPlay player via your server (up to 1080p; embedding-disabled
+videos still play, embedded player is fallback only), or download it
+into a library folder you choose
 (quality presets best/2160p/1440p/1080p/720p/480p/360p, or audio-only
 MP3/M4A/Opus) with estimated file size, free-space check, queue
 progress/speed/ETA, cancel, custom file-name pattern and history.
@@ -95,6 +97,17 @@ admin can install it into the KirraPlay data folder from the app —
 nothing is installed silently. Only download content you have the right
 to keep; private, age-restricted, region-blocked or DRM-protected
 videos cannot be fetched and are never bypassed.
+
+## Media-client apps (Jellyfin-compatible API)
+
+KirraMedia includes a Jellyfin-compatible client API layer: point a
+compatible media-client app at the Suite address and sign in with a
+KirraPlay app user to browse and direct-play your library, with
+resume/favourites/watched shared with the web app. It is a
+compatibility layer, not that project — see
+[docs/JELLYFIN-COMPAT.md](docs/JELLYFIN-COMPAT.md) for supported
+endpoints and honest limits (direct play only; not yet tested
+against real client apps).
 
 ## Honest limits — please read
 

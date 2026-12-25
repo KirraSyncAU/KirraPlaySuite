@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.7.0 — Jellyfin-compatible API layer for KirraMedia
+
+- Media-client apps that speak the Jellyfin client API can sign in
+  with KirraPlay accounts, browse libraries/movies/episodes/music,
+  search, view artwork, direct-play with Range seeking, and sync
+  resume/favourites/watched with the web app. Reference only, no
+  branding/fork; honest limits in docs/JELLYFIN-COMPAT.md (direct
+  play only, no transcoding profiles/Live TV/plugins, not yet
+  tested against real client apps).
+
+## 0.6.1 — YouTube playback/download fixes, Add library
+
+- Watch here now streams through the KirraPlay player via the server
+  (yt-dlp-resolved direct media, Range proxy for combined formats,
+  live FFmpeg mux for separate video+audio up to 1080p, expired-link
+  re-resolve keeping position); embedded player is fallback only.
+  Fixes "This video is unavailable" for embedding-disabled videos.
+- Downloads: selectors prefer AVC+AAC (MP4-mergeable) with wide
+  fallbacks, yt-dlp calls pass a JavaScript runtime (deno/node) +
+  EJS solver for YouTube challenge checks, one automatic retry with
+  a simpler combined format, and the exact yt-dlp error is shown in
+  the job log.
+- KirraMedia: prominent ＋ Add library buttons (tab header, Home
+  libraries card, empty states) opening the browse-and-select picker.
+
 ## 0.6.0 — YouTube watch & download
 
 - Paste a YouTube video/playlist link in KirraPlay: metadata
