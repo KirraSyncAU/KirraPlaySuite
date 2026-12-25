@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes to KirraPlay Suite are recorded here.
+
+## 0.1.0 — Phase 1 (unreleased)
+
+First phase of the three-app bundle: KirraPlay (player), KirraMedia (music
+library server) and KirraCast (discover/cast to network speakers and TVs).
+
+### Added
+
+- Music library: add folders with a browse-and-select first-run wizard,
+  scan, browse and search.
+- In-app playback with queue, playlists (including `.m3u` import/export)
+  and resume where you left off.
+- Casting to network speakers and TVs that accept UPnP/DLNA, with manual
+  add-by-address when discovery cannot see a device.
+- Own user accounts, plus optional KirraNAS single sign-on via OIDC
+  environment variables.
+- Optional FFmpeg audio conversion for speakers with limited format
+  support; optional mutagen for richer tag reading.
+- Packaging: native installer (`install.sh`, systemd service), Dockerfile
+  and `docker-compose.yml` (host networking for discovery), KirraNAS bundle
+  manifest (`kirranas-bundle.json`) and integration notes.
+- Documentation: README, plain-words user guide, bundle integration doc.
+
+### Honest status
+
+- **Verified locally 25 December 2026:** integration test suite 6/6
+  (setup/auth, browse/scan/search, signed stream + range + tamper
+  rejection + transcode, playlist m3u round-trip + resume, mock-speaker
+  cast/queue-ownership/Take-over, lockout + PWA shell) and a fresh-session
+  walkthrough (wizard → library → scan → search → play → playlist →
+  diagnostics → logout/login). Docker build not verified (no Docker on the
+  build machine); native installer syntax-checked only.
+- **Pending verification on real speakers and real home networks.** Phase 1
+  has not yet been proven across a wide range of speaker models, routers
+  and network layouts. Discovery, casting and format conversion may behave
+  differently on your hardware — reports are welcome.
+- Music-first scope: this is not yet a full video library.
+- Network-share credentials (SMB/NFS sign-in inside the app) are designed
+  and documented but **not yet built** — for now, use folders already
+  mounted on the machine.
+- Not published anywhere yet; install from a local copy of the folder.
+
+### Credit
+
+Concept, idea, product vision and project management — Rasel Mahmud
+(founder, KirraSyncAU). Developers Ashi and Arizrah, on his team.
+Copyright contact: KirraSyncAU@gmail.com.
+
+## Unreleased
+- Style B icons (midnight glass, line icons) chosen by Rasel 25 Dec 2026 and wired into the app, PWA manifest and KirraNAS bundle manifest; bundle name confirmed as KirraPlay Suite.
+- Your rooms: create your own rooms in KirraCast, group speakers into them (Sonos members join the coordinator in true sync via x-rincon; other speakers get the same stream), group volume, ungroup, rename/delete rooms, and rename speakers (Sonos: set on the speaker itself). Tests 7/7.
+- Split into four KirraSyncAU repos (KirraPlay, KirraMedia, KirraCast, KirraPlaySuite); suite is source of truth, tools/sync_repos.py regenerates app repos; Style B SVG icons added for text-only pushes.

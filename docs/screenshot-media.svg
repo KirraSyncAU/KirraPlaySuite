@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="520" viewBox="0 0 800 520" role="img" aria-label="KirraMedia placeholder panel">
+<rect width="800" height="520" rx="18" fill="#0b3d2e"/>
+<rect width="800" height="120" rx="18" fill="#0e513c"/>
+<circle cx="70" cy="60" r="30" fill="#c9a227"/>
+<text x="70" y="72" text-anchor="middle" font-family="sans-serif" font-size="30" font-weight="bold" fill="#0b3d2e">&#9654;</text>
+<text x="120" y="58" font-family="sans-serif" font-size="36" font-weight="bold" fill="#ffffff">KirraMedia</text>
+<text x="120" y="92" font-family="sans-serif" font-size="20" fill="#cfe8da">Music library — browse and search</text>
+<rect x="60" y="170" width="680" height="52" rx="10" fill="#ffffff" opacity="0.14"/><text x="84" y="204" font-family="sans-serif" font-size="22" fill="#e8f5ee">Search your library</text>
+<rect x="60" y="238" width="680" height="52" rx="10" fill="#ffffff" opacity="0.14"/><text x="84" y="272" font-family="sans-serif" font-size="22" fill="#e8f5ee">Artists   Albums   Folders   Playlists</text>
+<rect x="60" y="306" width="680" height="52" rx="10" fill="#ffffff" opacity="0.14"/><text x="84" y="340" font-family="sans-serif" font-size="22" fill="#e8f5ee">Album artwork grid</text>
+<rect x="60" y="374" width="680" height="52" rx="10" fill="#ffffff" opacity="0.14"/><text x="84" y="408" font-family="sans-serif" font-size="22" fill="#e8f5ee">Scan progress shown here</text>
+<text x="400" y="500" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#9fc7b2">Placeholder panel — real screenshot to come (Phase 1)</text>
+</svg>

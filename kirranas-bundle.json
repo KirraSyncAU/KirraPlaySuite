@@ -1,0 +1,140 @@
+{
+  "apps": [
+    {
+      "gatekeeper": {
+        "options": [
+          "Continue with KirraNAS SSO",
+          "Continue with the app's own login"
+        ],
+        "page": true
+      },
+      "icon": "docs/icon-play.png",
+      "id": "kirraplay",
+      "name": "KirraPlay",
+      "role": "Player \u2014 play in the app, queues, playlists, resume"
+    },
+    {
+      "gatekeeper": {
+        "options": [
+          "Continue with KirraNAS SSO",
+          "Continue with the app's own login"
+        ],
+        "page": true
+      },
+      "icon": "docs/icon-media.png",
+      "id": "kirramedia",
+      "name": "KirraMedia",
+      "role": "Music library server \u2014 folders, scanning, search"
+    },
+    {
+      "gatekeeper": {
+        "options": [
+          "Continue with KirraNAS SSO",
+          "Continue with the app's own login"
+        ],
+        "page": true
+      },
+      "icon": "docs/icon-cast.png",
+      "id": "kirracast",
+      "name": "KirraCast",
+      "role": "Discover and cast to network speakers and TVs"
+    }
+  ],
+  "category": "Media",
+  "contact": "KirraSyncAU@gmail.com",
+  "credit": "Concept, idea, product vision and project management \u2014 Rasel Mahmud (founder, KirraSyncAU); developers Ashi and Arizrah on his team.",
+  "defaultMediaBundle": true,
+  "description": "Three apps in one bundle: KirraPlay (player), KirraMedia (music library server) and KirraCast (discover and cast to network speakers and TVs). No subscription, no cloud account, online metadata lookup off by default. Plays your own files and open streams only.",
+  "environment": {
+    "KIRRAPLAY_HOME": "Bundle data directory (native: /opt/kirraplaysuite-data; Docker: /data)",
+    "KIRRAPLAY_OIDC_CLIENT_ID": "Client ID KirraNAS registers for this bundle",
+    "KIRRAPLAY_OIDC_CLIENT_SECRET": "Client secret KirraNAS registers for this bundle",
+    "KIRRAPLAY_OIDC_ISSUER": "KirraNAS SSO issuer address",
+    "KIRRAPLAY_OIDC_REDIRECT_URI": "http://<nas-host-or-ip>:8771/auth/oidc/callback \u2014 kept current by IP/host auto-repair",
+    "KIRRAPLAY_PORT": "8771",
+    "KIRRAPLAY_PUBLIC_URL": "http://<nas-host-or-ip>:8771 \u2014 address speakers fetch streams from; kept current by IP/host auto-repair"
+  },
+  "healthEndpoint": {
+    "method": "GET",
+    "path": "/api/status",
+    "port": 8771
+  },
+  "id": "kirraplaysuite",
+  "install": {
+    "choices": [
+      {
+        "appDir": "/opt/kirraplaysuite",
+        "dataDir": "/opt/kirraplaysuite-data",
+        "id": "native",
+        "installer": "install.sh",
+        "label": "Native (recommended)",
+        "plainWords": "Installed directly on this machine. Best for finding speakers around the house.",
+        "service": "kirraplaysuite.service",
+        "systemUser": "kirraplay"
+      },
+      {
+        "composeFile": "docker-compose.yml",
+        "dataDir": "/data",
+        "dockerfile": "Dockerfile",
+        "id": "docker",
+        "label": "Docker",
+        "networkMode": "host",
+        "networkModeReason": "Speaker discovery announcements do not cross ordinary container port mapping; host networking lets the suite hear speakers and lets speakers fetch streams back.",
+        "plainWords": "Installed in a container. Also set up to find speakers \u2014 it shares this machine's network so speakers can be discovered."
+      }
+    ],
+    "idempotentRepairOnRerun": true,
+    "progressStatusLogsRetry": true,
+    "uninstallKeepsDataByDefault": true,
+    "verifyHealthBeforeSuccess": true
+  },
+  "installedByDefault": false,
+  "librarySources": {
+    "browseAndSelectWizard": true,
+    "homeFolderVisible": true,
+    "poolsAndSharesVisible": true
+  },
+  "licence": "MIT",
+  "lifecycle": {
+    "actions": [
+      "install",
+      "start",
+      "stop",
+      "restart",
+      "uninstall",
+      "repair"
+    ],
+    "retryOnFailure": true,
+    "showLogs": true,
+    "showProgress": true,
+    "showStatus": true
+  },
+  "name": "KirraPlay Suite",
+  "network": {
+    "discovery": "UPnP/DLNA on the local network; server and speakers must share a network segment (not guest Wi-Fi)",
+    "ipHostAutoRepair": "On NAS address change, update portal links, OIDC redirect URI and KIRRAPLAY_PUBLIC_URL to the new host/IP, then restart or signal the service.",
+    "manualAddByAddress": true
+  },
+  "notes": "Phase 1, music-first. Pending verification across real speaker models and home networks. Not published for download yet \u2014 install from a local copy of the bundle folder.",
+  "port": 8771,
+  "publisher": "KirraSyncAU",
+  "requirements": {
+    "cloud": "none",
+    "database": "SQLite in the data directory",
+    "onlineMetadataDefault": "off",
+    "optional": [
+      "FFmpeg for audio conversion",
+      "mutagen for richer tag reading"
+    ],
+    "python": ">=3.9 (standard library only)",
+    "subscription": "none"
+  },
+  "sso": {
+    "adminRightsCarryThrough": true,
+    "optional": true,
+    "ownLoginAlwaysAvailable": true,
+    "protocol": "OIDC"
+  },
+  "tagline": "Your music, played anywhere in the house \u2014 player, library and casting in one bundle.",
+  "version": "0.1.0"
+}

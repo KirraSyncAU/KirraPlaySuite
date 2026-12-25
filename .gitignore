@@ -1,0 +1,12 @@
+# KirraPlay Suite — local data and build noise, never committed
+data/
+kirraplay-data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example

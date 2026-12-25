@@ -1,0 +1,175 @@
+# KirraPlay Suite — play, library and cast, in one bundle
+
+**Your music, on your own network, played where you want it — no subscription, no cloud account.**
+
+KirraPlay Suite is three apps in one bundle, made to work together:
+
+- **KirraPlay** — the player. Play music in the app, build queues and
+  playlists, pick up where you left off.
+- **KirraMedia** — the music library server. Point it at your music folders,
+  it scans and organises them, and keeps everything searchable.
+- **KirraCast** — discover and cast. Find network speakers and TVs on your
+  home network and send music to them.
+
+Version **0.1.0** (Phase 1). It runs on a Linux computer, a NAS, or a small
+home server. Everything stays on your own machine and your own network.
+Online metadata lookup is **off by default** — nothing about your library is
+sent anywhere unless you turn that on yourself.
+
+## Screenshots
+
+> These are labelled placeholder panels for Phase 1, not photographs of the
+> finished screens. Real screenshots will replace them once the interface is
+> verified on real hardware.
+
+![KirraPlay player panel](docs/screenshot-play.svg)
+![KirraMedia library panel](docs/screenshot-media.svg)
+![KirraCast speakers panel](docs/screenshot-cast.svg)
+
+## What Phase 1 does
+
+- **Music library** — add one or more music folders, scan them, and browse
+  and search by artist, album, title and more. Tags are read from your files
+  (the optional `mutagen` package improves tag reading when present; the app
+  works without it).
+- **First-run wizard** — a guided setup that lets you **browse and select**
+  your music folders by clicking, instead of typing paths.
+- **Play in the app** — play tracks in your browser, with a queue, shuffle,
+  repeat, and **resume** — reopen the app and continue where you stopped.
+- **Play on speakers** — discover network speakers and TVs that accept
+  UPnP/DLNA casting, and send music to a room. Grouping and multi-room
+  behaviour depends on what your speakers themselves support.
+- **Playlists** — create playlists in the app, and import/export standard
+  `.m3u` playlist files.
+- **Your own login** — the suite has its own accounts. If you run KirraNAS,
+  it can also accept KirraNAS single sign-on (SSO) through standard OIDC
+  settings (see the user guide) — your choice, either way.
+- **Format conversion when needed** — some speakers only accept certain
+  audio formats. If the optional **FFmpeg** tool is installed, the suite can
+  convert a track on the fly into a format the speaker understands.
+
+## Honest limits — please read
+
+- **Your files and open streams only.** KirraPlay Suite plays music files you
+  own or have on your network, and open streams you add yourself. It does
+  **not** unlock or play content locked inside subscription streaming
+  services, and it does not bypass any copy protection (DRM).
+- **Discovery needs the same network.** Speakers are found by announcements
+  on your local network. The server and the speakers must be on the same
+  home network — not a guest Wi-Fi network, and not separated by network
+  segments (VLANs) that block those announcements. If nothing is found, the
+  user guide has a plain-words checklist, and you can also add a speaker
+  manually by its address.
+- **Docker and discovery.** In Docker, the container normally sits behind
+  its own little private network, which hides it from speaker announcements.
+  That is why the supplied Docker setup uses **host networking** — the
+  container shares the computer's own network so it can hear speakers and
+  speakers can reach it back. This is explained in plain words in
+  `docker-compose.yml` and the user guide.
+- **Speaker format caps.** Every speaker model accepts a limited set of
+  formats and quality levels. Conversion with FFmpeg covers most gaps, but
+  it cannot make a speaker do something its hardware cannot do, and
+  converting can take a moment on slower machines.
+- **32-bit machines.** The suite is plain Python with no heavy dependencies,
+  so it can run on older 32-bit hardware. Scanning a large library and
+  converting audio will simply be slower there. Keep expectations gentle on
+  very old machines.
+- **Phase 1 scope.** This first phase is music-first: library, in-app play,
+  casting, playlists and resume. It is not yet a full video library, and
+  some polish is still to come. Verification on a wide range of real
+  speakers and home networks is still in progress.
+
+## Install
+
+KirraPlay Suite is **not published for download yet**. The instructions below
+work from the folder you downloaded or copied onto your machine — there is
+no download link to fetch from.
+
+You need: a Linux machine with **Python 3.9 or newer**. Optional but
+recommended: **FFmpeg** (audio conversion for speakers) and **mutagen**
+(better tag reading).
+
+### Option A — Native install (recommended for speaker discovery)
+
+From the folder you downloaded/copied:
+
+```bash
+sudo bash install.sh
+```
+
+The installer works on Debian/Ubuntu, Fedora and Arch families. It installs
+Python 3 and FFmpeg if needed, copies the app to `/opt/kirraplaysuite`,
+creates a dedicated `kirraplay` system user, sets up a service that starts
+on boot, and prints the address to open, like `http://<your-server-ip>:8771/`.
+Your data is kept in `/opt/kirraplaysuite-data` and is preserved if you run
+the installer again to repair or update.
+
+To remove it later (your data is kept):
+
+```bash
+sudo bash install.sh --uninstall
+```
+
+### Option B — Docker
+
+From the folder you downloaded/copied:
+
+```bash
+docker compose up -d --build
+```
+
+Then open `http://<your-server-ip>:8771/`. Edit `docker-compose.yml` first
+to point the music volume at your own music folder (read-only is fine). The
+compose file uses host networking so speaker discovery works — the comments
+in the file explain why, in plain words.
+
+### Option C — Run from source (try it, no install)
+
+From the folder you downloaded/copied:
+
+```bash
+python3 app.py --port 8771
+```
+
+Then open `http://127.0.0.1:8771/` on that machine, or
+`http://<your-server-ip>:8771/` from another device on your network. Data is
+stored alongside the app by default, or wherever the `KIRRAPLAY_HOME`
+environment variable points. Stop it with Ctrl+C.
+
+## First run
+
+Open the address above and follow the wizard: create your account, browse
+and select your music folders, let the first scan finish, then press play —
+in the app, or on a speaker. The full plain-words walkthrough is in
+[docs/USER-GUIDE.md](docs/USER-GUIDE.md).
+
+## How it is built
+
+- Python 3.9+, **standard library only** — no packages required to run.
+- SQLite for the library database, stored in your data folder.
+- Optional FFmpeg for audio conversion; optional mutagen for richer tags.
+- One port: **8771**. Health/status check: `GET /api/status`.
+- No subscription, no cloud, no account with anyone else. Online metadata
+  lookup is off by default.
+
+## KirraNAS bundle
+
+KirraPlay Suite can also be installed as one bundle from the KirraNAS App
+Store, with a choice of native or Docker install and optional KirraNAS SSO.
+The integration details are in
+[docs/KIRRANAS-BUNDLE.md](docs/KIRRANAS-BUNDLE.md) and
+`kirranas-bundle.json`. It is never installed by default — you choose it.
+
+## Credit
+
+Concept, idea, product vision and project management — **Rasel Mahmud**
+(founder, KirraSyncAU). Developers Ashi and Arizrah, on his team.
+
+Upstream tools are credited, never forked or rebranded: FFmpeg (audio
+conversion) and mutagen (tag reading) remain the work of their own projects
+under their own licences.
+
+## Licence
+
+MIT licence — see [LICENSE](LICENSE). Copyright and takedown notices: see
+[COPYRIGHT.md](COPYRIGHT.md) — contact **KirraSyncAU@gmail.com**.

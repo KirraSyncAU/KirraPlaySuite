@@ -1,0 +1,56 @@
+# KirraPlay Suite — Docker Compose
+# Concept, idea, product vision and project management — Rasel Mahmud
+# (founder, KirraSyncAU); developers Ashi and Arizrah on his team.
+# MIT licence. Copyright contact: KirraSyncAU@gmail.com
+#
+# Start it from the folder you downloaded/copied:
+#   docker compose up -d --build
+# Then open http://<your-server-ip>:8771/ and follow the first-run wizard.
+#
+# WHY "network_mode: host" BELOW?
+# Speakers announce themselves on your home network, and the suite needs
+# to hear those announcements — and speakers need to reach back to fetch
+# the music. A container normally sits behind its own little private
+# network, which blocks that conversation: no speakers would be found.
+# Host networking means the container shares this computer's own network,
+# exactly like a program installed directly on it, so discovery and
+# casting work. The trade-off is that the container is less isolated,
+# which is why this is a deliberate, visible choice — the suite only
+# listens on port 8771.
+# If you remove host networking, in-app play still works, but speaker
+# discovery will not; you would need to add speakers manually by address.
+
+services:
+  kirraplaysuite:
+    build: .
+    image: kirraplaysuite:0.1.0
+    container_name: kirraplaysuite
+    restart: unless-stopped
+    # Share the computer's network so speaker discovery works (see above).
+    # With host networking there is no "ports:" mapping — the suite is
+    # directly on port 8771 of this machine.
+    network_mode: host
+    environment:
+      # Where the library database and settings live (the /data volume).
+      KIRRAPLAY_HOME: /data
+      KIRRAPLAY_PORT: "8771"
+      # Address speakers use to fetch music streams. Usually worked out
+      # automatically; uncomment and set if speakers cannot reach the
+      # server, e.g. http://192.168.1.20:8771
+      # KIRRAPLAY_PUBLIC_URL: "http://192.168.1.20:8771"
+      # Optional KirraNAS single sign-on (OIDC). Set all four together,
+      # or leave them unset and use the suite's own login.
+      # KIRRAPLAY_OIDC_ISSUER: "https://your-nas.example/oidc"
+      # KIRRAPLAY_OIDC_CLIENT_ID: "kirraplaysuite"
+      # KIRRAPLAY_OIDC_CLIENT_SECRET: "replace-with-the-secret-from-kirranas"
+      # KIRRAPLAY_OIDC_REDIRECT_URI: "http://192.168.1.20:8771/auth/oidc/callback"
+    volumes:
+      # Suite data (database, playlists, settings) — kept across updates.
+      - kirraplay-data:/data
+      # Your music, read-only. Change the left-hand path to your own
+      # music folder, then browse-and-select /music in the wizard.
+      # Add more lines like this for more folders.
+      - /path/to/your/music:/music:ro
+
+volumes:
+  kirraplay-data:
