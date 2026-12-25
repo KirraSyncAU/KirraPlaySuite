@@ -137,7 +137,7 @@ function setArea(area) {
   });
   closeSideNav();
   if (area === 'cast') { loadRooms(); startCastPolling(); } else { stopCastPolling(); }
-  if (area === 'media') { loadLibraries(); loadFacets(); loadTracks(true); loadPlaylists(); loadRecent(); loadShows(); }
+  if (area === 'media') { loadLibraries().then(function () { setMediaTab(state.mediaTab || 'home'); }); }
   if (area === 'play') { loadRecent(); }
   window.scrollTo(0, 0);
 }
@@ -354,7 +354,7 @@ function chooseFolder(path, suggestedName) {
   } else {
     var btn = $('addLibraryBtn');
     var done = busy(btn, 'Adding…');
-    api('/api/libraries', { method: 'POST', body: { name: name, path: path } })
+    api('/api/libraries', { method: 'POST', body: { name: name, path: path, kind: $('folderKindInput').value } })
       .then(function (lib) {
         toast('Folder “' + name + '” added. Scanning…');
         return loadLibraries().then(function () { return scanLibrary(lib.id); });
@@ -754,6 +754,14 @@ $('addLibraryBtn').addEventListener('click', function () {
 function loadLibraries() {
   return api('/api/libraries').then(function (libs) {
     state.libraries = Array.isArray(libs) ? libs : (libs.libraries || []);
+    var libSel = $('catalogLibrary');
+    if (libSel) {
+      var cur = libSel.value;
+      libSel.innerHTML = '<option value="">All libraries</option>' + state.libraries.map(function (lib) {
+        return '<option value="' + esc(lib.id) + '">' + esc(lib.name) + ' (' + esc(lib.kind || 'mixed') + ')</option>';
+      }).join('');
+      libSel.value = cur;
+    }
     if (!state.libraries.length) {
       $('librariesList').innerHTML = '<p class="muted">No music folders yet. Tap “Add music folder…” and browse to where your music lives.</p>';
       return;
@@ -761,7 +769,8 @@ function loadLibraries() {
     $('librariesList').innerHTML = state.libraries.map(function (lib) {
       return '<div class="library-row">' +
         '<div class="row space-between wrap"><strong>' + esc(lib.name) + '</strong>' +
-        '<span class="badge">' + esc(lib.track_count == null ? 0 : lib.track_count) + ' tracks</span></div>' +
+        '<span class="badge">' + esc(lib.kind || 'mixed') + '</span>' +
+        '<span class="badge">' + (lib.movie_count || 0) + ' movies · ' + (lib.episode_count || 0) + ' episodes · ' + (lib.song_count || 0) + ' songs</span></div>' +
         '<div class="path">' + esc(lib.path) + '</div>' +
         '<div class="muted small">Last scan: ' + esc(fmtDate(lib.last_scan)) + '</div>' +
         '<div class="row wrap" style="margin-top:.5rem">' +
@@ -802,7 +811,7 @@ function scanLibrary(id) {
     };
   }
   return startScan(id, els).then(function () {
-    loadLibraries(); loadTracks(true); loadFacets();
+    loadLibraries(); loadTracks(true); loadFacets(); loadHome();
   }).catch(function (err) { toast(err.message, true); });
 }
 function startScan(libraryId, els) {
@@ -866,7 +875,7 @@ function loadFacets() {
 }
 function trackRow(t) {
   return '<div class="track-row">' +
-    (isVideo(t) ? '<img class="track-thumb" alt="" loading="lazy" src="' + esc(t.thumb_url || '') + '">' : '') +
+    (t.art_url ? '<img class="track-thumb" alt="" loading="lazy" src="' + esc(t.art_url) + '">' : '') +
     '<div class="track-main">' +
     '<div class="track-title">' + esc(t.title || 'Untitled') + '</div>' +
     '<div class="track-sub">' + esc(trackSub(t)) + '</div></div>' +
@@ -874,6 +883,7 @@ function trackRow(t) {
     '<button type="button" class="btn small-btn btn-primary" data-track-play="' + esc(t.id) + '">▶ Play</button>' +
     '<button type="button" class="btn small-btn" data-track-queue="' + esc(t.id) + '">+ Queue</button>' +
     '<button type="button" class="btn small-btn" data-track-playlist="' + esc(t.id) + '">+ Playlist</button>' +
+    stateButtons(t) +
     (isVideo(t) ? '<span class="badge" title="Speakers play audio only">Video</span>'
                 : '<button type="button" class="btn small-btn" data-track-cast="' + esc(t.id) + '">Play on…</button>') +
     '</div></div>';
@@ -922,7 +932,7 @@ document.querySelectorAll('[data-type-filter]').forEach(function (btn) {
     loadTracks(true);
   });
 });
-$('refreshTracksBtn').addEventListener('click', function () { loadFacets(); loadTracks(true); loadLibraries(); loadShows(); });
+$('refreshTracksBtn').addEventListener('click', function () { loadFacets(); loadTracks(true); loadLibraries(); loadHome(); });
 $('loadMoreBtn').addEventListener('click', function () { loadTracks(false); });
 $('tracksList').addEventListener('click', function (e) {
   var play = e.target.closest('[data-track-play]');
@@ -941,70 +951,6 @@ $('tracksList').addEventListener('click', function (e) {
   else if (cast) openPlayOn([track.id], track.title);
 });
 
-function loadShows() {
-  return api('/api/shows').then(function (data) {
-    state.shows = data.shows || [];
-    var movies = data.movies || [];
-    state.shows.forEach(function (s) { s.episodes.forEach(function (t) { trackCache[t.id] = t; }); });
-    movies.forEach(function (t) { trackCache[t.id] = t; });
-    var html = state.shows.map(function (s, si) {
-      return '<div class="video-card"><img alt="" loading="lazy" src="' + esc(s.thumb_url || '') + '">' +
-        '<div class="video-body"><div class="track-title">' + esc(s.show) + '</div>' +
-        '<div class="track-sub">' + s.episode_count + (s.episode_count === 1 ? ' episode' : ' episodes') +
-        (s.seasons.length ? ' · Season ' + s.seasons.join(', ') : '') + '</div>' +
-        '<div class="row wrap" style="margin-top:.5rem">' +
-        '<button type="button" class="btn small-btn btn-primary" data-show-play="' + si + '">▶ Play</button>' +
-        '<button type="button" class="btn small-btn" data-show-episodes="' + si + '">Episodes</button></div>' +
-        '<div data-show-list="' + si + '" hidden>' + s.episodes.map(function (t) {
-          return '<div class="track-row"><div class="track-main"><div class="track-title">' +
-            esc((t.season ? 'S' + t.season + 'E' + t.episode + ' · ' : '') + t.title) + '</div>' +
-            '<div class="track-sub">' + esc(trackSub(t)) + '</div></div>' +
-            '<button type="button" class="btn small-btn btn-primary" data-episode-play="' + esc(t.id) + '" data-show-index="' + si + '">▶</button></div>';
-        }).join('') + '</div></div></div>';
-    }).join('') + movies.map(function (t) {
-      return '<div class="video-card"><img alt="" loading="lazy" src="' + esc(t.thumb_url || '') + '">' +
-        '<div class="video-body"><div class="track-title">' + esc(t.title) + '</div>' +
-        '<div class="track-sub">' + esc(trackSub(t)) + '</div>' +
-        '<div class="row wrap" style="margin-top:.5rem">' +
-        '<button type="button" class="btn small-btn btn-primary" data-movie-play="' + esc(t.id) + '">▶ Play</button>' +
-        '<button type="button" class="btn small-btn" data-movie-queue="' + esc(t.id) + '">+ Queue</button></div></div></div>';
-    }).join('');
-    $('showsList').innerHTML = html ||
-      '<p class="muted">No videos yet. Add a media folder with videos and scan it — movies and shows will appear here with thumbnails.</p>';
-  }).catch(function (err) { $('showsList').innerHTML = '<p class="error-text">' + esc(err.message) + '</p>'; });
-}
-$('showsList').addEventListener('click', function (e) {
-  var showPlay = e.target.closest('[data-show-play]');
-  var eps = e.target.closest('[data-show-episodes]');
-  var ep = e.target.closest('[data-episode-play]');
-  var movie = e.target.closest('[data-movie-play]');
-  var mq = e.target.closest('[data-movie-queue]');
-  if (eps) {
-    var box = document.querySelector('[data-show-list="' + eps.getAttribute('data-show-episodes') + '"]');
-    if (box) box.hidden = !box.hidden;
-    return;
-  }
-  if (showPlay || ep) {
-    var si = Number((showPlay || ep).getAttribute(showPlay ? 'data-show-play' : 'data-show-index'));
-    var show = state.shows[si];
-    if (!show) return;
-    var startAt = state.queue.length;
-    var startIndex = 0;
-    show.episodes.forEach(function (t, i) {
-      queueTrack(t, false, 0);
-      if (ep && String(t.id) === ep.getAttribute('data-episode-play')) startIndex = i;
-    });
-    playQueueIndex(startAt + startIndex, 0);
-    setArea('play');
-    return;
-  }
-  if (movie || mq) {
-    var track = trackCache[(movie || mq).getAttribute(movie ? 'data-movie-play' : 'data-movie-queue')];
-    if (!track) return;
-    queueTrack(track, !!movie, 0);
-    if (movie) setArea('play'); else toast('Added to queue: ' + track.title);
-  }
-});
 
 /* ---------- KirraMedia: playlists ---------- */
 function loadPlaylists() {
@@ -1174,6 +1120,301 @@ $('playlistPickCreateForm').addEventListener('submit', function (e) {
     .then(function (p) { return addTrackToPlaylist(p.id, state.pendingPlaylistTrack); })
     .then(function () { $('playlistPickNewName').value = ''; $('playlistModal').hidden = true; loadPlaylists(); })
     .catch(function (err) { toast(err.message, true); });
+});
+
+
+/* ---------- KirraMedia library GUI (Phase 2 step 2) ---------- */
+state.mediaTab = 'home';
+state.catalogItems = [];
+state.detailTracks = [];
+
+function posterArt(item, cls) {
+  var url = item.art_url || item.thumb_url || '';
+  if (url) return '<img class="' + cls + '" alt="" loading="lazy" src="' + esc(url) + '">';
+  var label = isVideo(item) ? '▶' : '♪';
+  return '<div class="' + cls + ' poster-fallback" aria-hidden="true">' + label + '</div>';
+}
+function stateButtons(t) {
+  return '<button type="button" class="btn small-btn' + (t.favorite ? ' is-on' : '') +
+    '" data-fav="' + esc(t.id) + '" aria-pressed="' + !!t.favorite + '" title="Favourite">♥</button>' +
+    '<button type="button" class="btn small-btn' + (t.played ? ' is-on' : '') +
+    '" data-played="' + esc(t.id) + '" aria-pressed="' + !!t.played + '" title="' +
+    (isVideo(t) ? 'Watched' : 'Played') + '">✓</button>';
+}
+function trackCard(t, resume) {
+  trackCache[t.id] = t;
+  var pct = t.progress_pct || (t.duration && t.position ? Math.round(100 * t.position / t.duration) : 0);
+  return '<article class="poster-card">' + posterArt(t, 'poster-img') +
+    '<div class="poster-body"><div class="track-title">' + esc(t.title || 'Untitled') + '</div>' +
+    '<div class="track-sub">' + esc(trackSub(t)) + '</div>' +
+    (pct > 0 && pct < 100 ? '<div class="mini-progress"><div style="width:' + pct + '%"></div></div>' +
+      '<div class="muted small">' + pct + '% · stopped at ' + fmtTime(t.position) + '</div>' : '') +
+    (t.played ? '<span class="badge ok">✓ ' + (isVideo(t) ? 'Watched' : 'Played') + '</span>' : '') +
+    '<div class="row wrap poster-actions">' +
+    '<button type="button" class="btn small-btn btn-primary" data-card-play="' + esc(t.id) + '" data-resume="' +
+      (resume && t.position ? t.position : 0) + '">▶ ' + (resume && t.position > 5 ? 'Resume' : 'Play') + '</button>' +
+    '<button type="button" class="btn small-btn" data-card-queue="' + esc(t.id) + '">+ Queue</button>' +
+    stateButtons(t) +
+    (isVideo(t) ? '<button type="button" class="btn small-btn" data-card-detail="movie" data-detail-id="' + esc(t.id) + '">Details</button>'
+                : '<button type="button" class="btn small-btn" data-card-cast="' + esc(t.id) + '">Play on…</button>') +
+    '</div></div></article>';
+}
+function groupCard(g) {
+  var sub = g.kind === 'show'
+    ? g.episode_count + (g.episode_count === 1 ? ' episode' : ' episodes') +
+      (g.seasons && g.seasons.length ? ' · Season ' + g.seasons.join(', ') : '') +
+      (g.unplayed_count ? ' · ' + g.unplayed_count + ' unwatched' : ' · ✓ watched')
+    : g.kind === 'album'
+      ? (g.artist || '') + (g.year ? ' · ' + g.year : '') + ' · ' + g.track_count + ' tracks'
+      : (g.albums ? g.albums.length + ' albums · ' : '') + g.track_count + ' tracks';
+  (g.tracks || g.episodes || []).forEach(function (t) { trackCache[t.id] = t; });
+  return '<article class="poster-card">' + posterArt(g, 'poster-img') +
+    '<div class="poster-body"><div class="track-title">' + esc(g.name) + '</div>' +
+    '<div class="track-sub">' + esc(sub) + '</div>' +
+    (g.favorite ? '<span class="badge ok">♥ Favourite</span>' : '') +
+    '<div class="row wrap poster-actions">' +
+    '<button type="button" class="btn small-btn btn-primary" data-group-play="' + esc(g.kind) +
+      '" data-group-name="' + esc(g.name) + '" data-group-artist="' + esc(g.artist || '') + '">▶ Play</button>' +
+    '<button type="button" class="btn small-btn" data-group-detail="' + esc(g.kind) +
+      '" data-group-name="' + esc(g.name) + '" data-group-artist="' + esc(g.artist || '') + '">Details</button>' +
+    '</div></div></article>';
+}
+function rail(el, items, empty, resume) {
+  el.innerHTML = items && items.length
+    ? items.map(function (t) { return trackCard(t, resume); }).join('')
+    : '<p class="muted">' + esc(empty) + '</p>';
+}
+function loadHome() {
+  return api('/api/home').then(function (h) {
+    rail($('homeContinueWatching'), h.continue_watching, 'Nothing in progress — start a movie or episode and it will wait for you here.', true);
+    rail($('homeContinueListening'), h.continue_listening, 'Nothing in progress — play a song and you can pick it up here.', true);
+    rail($('homeRecent'), h.recently_added, 'Nothing added yet — add a media folder in Folders & playlists and scan it.', false);
+    rail($('homeFavorites'), h.favorites, 'Tap ♥ on any movie, episode or song and it will live here.', false);
+    var c = h.counts || {};
+    $('homeLibraries').innerHTML =
+      '<div class="row wrap">' +
+      [['Movies', c.movies, 'movies'], ['Shows', c.shows, 'shows'],
+       ['Albums', c.albums, 'albums'], ['Artists', c.artists, 'artists'],
+       ['Songs', c.songs, 'albums']].map(function (x) {
+        return '<button type="button" class="btn" data-home-tab="' + x[2] + '">' +
+          esc(x[0]) + ' · ' + (x[1] || 0) + '</button>';
+      }).join('') + '</div>' +
+      (state.libraries.length ? state.libraries.map(function (lib) {
+        return '<div class="library-row"><strong>' + esc(lib.name) + '</strong> ' +
+          '<span class="badge">' + esc(lib.kind || 'mixed') + '</span> ' +
+          '<span class="muted small">' + (lib.movie_count || 0) + ' movies · ' +
+          (lib.episode_count || 0) + ' episodes · ' + (lib.song_count || 0) + ' songs</span></div>';
+      }).join('') : '<p class="muted">No libraries yet.</p>');
+  }).catch(function (err) {
+    $('homeContinueWatching').innerHTML = '<p class="error-text">' + esc(err.message) + '</p>';
+  });
+}
+function setMediaTab(tab) {
+  state.mediaTab = tab;
+  document.querySelectorAll('[data-media-tab]').forEach(function (b) {
+    b.classList.toggle('is-on', b.getAttribute('data-media-tab') === tab);
+  });
+  $('mediaDetail').hidden = true;
+  $('mediaTab-home').hidden = tab !== 'home';
+  $('mediaTab-catalog').hidden = ['movies', 'shows', 'albums', 'artists'].indexOf(tab) === -1;
+  $('mediaTab-search').hidden = tab !== 'search';
+  $('mediaTab-folders').hidden = tab !== 'folders';
+  if (tab === 'home') loadHome();
+  else if (tab === 'folders') { loadLibraries(); loadFacets(); loadTracks(true); loadPlaylists(); loadRecent(); }
+  else if (tab !== 'search') loadCatalog();
+}
+document.querySelectorAll('[data-media-tab]').forEach(function (b) {
+  b.addEventListener('click', function () { setMediaTab(b.getAttribute('data-media-tab')); });
+});
+function loadCatalog() {
+  var params = new URLSearchParams();
+  params.set('kind', state.mediaTab);
+  if ($('catalogSearch').value.trim()) params.set('q', $('catalogSearch').value.trim());
+  if ($('catalogOnly').value) params.set('only', $('catalogOnly').value);
+  if ($('catalogLibrary').value) params.set('library_id', $('catalogLibrary').value);
+  params.set('sort', $('catalogSort').value);
+  $('catalogGrid').innerHTML = '<p class="muted">Loading…</p>';
+  return api('/api/catalog?' + params.toString()).then(function (data) {
+    state.catalogItems = data.items || [];
+    $('catalogTotal').textContent = data.total + (data.total === 1 ? ' item' : ' items') +
+      ' in ' + state.mediaTab + ' · artwork and details from your files';
+    $('catalogGrid').innerHTML = state.catalogItems.length
+      ? state.catalogItems.map(function (i) {
+          return i.kind ? groupCard(i) : trackCard(i, false);
+        }).join('')
+      : '<p class="muted">Nothing here yet. Add a media folder in Folders &amp; playlists, scan it, or clear the search/filters.</p>';
+  }).catch(function (err) {
+    $('catalogGrid').innerHTML = '<p class="error-text">' + esc(err.message) + '</p>';
+  });
+}
+var catalogDebounce = null;
+$('catalogSearch').addEventListener('input', function () {
+  clearTimeout(catalogDebounce);
+  catalogDebounce = setTimeout(loadCatalog, 350);
+});
+['catalogOnly', 'catalogSort', 'catalogLibrary'].forEach(function (id) {
+  $(id).addEventListener('change', loadCatalog);
+});
+function detailUrl(kind, name, artist, id) {
+  var p = new URLSearchParams(); p.set('kind', kind);
+  if (name) p.set('name', name);
+  if (artist) p.set('artist', artist);
+  if (id) p.set('id', id);
+  return '/api/detail?' + p.toString();
+}
+function openDetail(kind, name, artist, id) {
+  return api(detailUrl(kind, name, artist, id)).then(function (d) {
+    var tracks = d.tracks || [];
+    state.detailTracks = tracks;
+    tracks.forEach(function (t) { trackCache[t.id] = t; });
+    var title = d.name || (d.item && d.item.title) || 'Details';
+    var sub = kind === 'album' ? (d.artist || '') + (d.year ? ' · ' + d.year : '')
+      : kind === 'show' ? tracks.length + ' episodes'
+      : kind === 'artist' ? tracks.length + ' tracks'
+      : trackSub(d.item || {});
+    var listHtml = '';
+    if (d.seasons) {
+      listHtml = d.seasons.map(function (s) {
+        return '<h3>' + (s.season ? 'Season ' + s.season : 'Episodes') + '</h3>' +
+          s.episodes.map(detailRow).join('');
+      }).join('');
+    } else if (d.albums) {
+      listHtml = d.albums.map(function (a) {
+        return '<h3>' + esc(a.name) + '</h3>' + a.tracks.map(detailRow).join('');
+      }).join('');
+    } else {
+      listHtml = tracks.map(detailRow).join('');
+    }
+    $('mediaDetail').innerHTML =
+      '<div class="detail-head">' + posterArt(d.item || d, 'detail-img') +
+      '<div><h2>' + esc(title) + '</h2><p class="muted">' + esc(sub) + '</p>' +
+      '<div class="row wrap">' +
+      '<button type="button" class="btn btn-primary" data-detail-playall>▶ Play all</button>' +
+      '<button type="button" class="btn" data-detail-queueall>+ Queue all</button>' +
+      (tracks.length && !isVideo(tracks[0])
+        ? '<button type="button" class="btn" data-detail-cast>Play on…</button>' : '') +
+      '<button type="button" class="btn btn-ghost" data-detail-close>Close</button>' +
+      '</div></div></div><div class="track-list">' + listHtml + '</div>';
+    $('mediaDetail').hidden = false;
+    $('mediaDetail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }).catch(function (err) { toast(err.message, true); });
+}
+function detailRow(t) {
+  var label = t.show && t.season ? 'S' + t.season + 'E' + t.episode + ' · ' + t.title
+    : (t.track_no ? t.track_no + '. ' : '') + t.title;
+  return '<div class="track-row">' +
+    (t.art_url ? '<img class="track-thumb" alt="" loading="lazy" src="' + esc(t.art_url) + '">' : '') +
+    '<div class="track-main"><div class="track-title">' + esc(label) + '</div>' +
+    '<div class="track-sub">' + esc(trackSub(t)) +
+    (t.position > 5 ? ' · stopped at ' + fmtTime(t.position) : '') + '</div></div>' +
+    '<div class="track-actions">' +
+    '<button type="button" class="btn small-btn btn-primary" data-card-play="' + esc(t.id) +
+      '" data-resume="' + (t.position || 0) + '">▶</button>' +
+    '<button type="button" class="btn small-btn" data-card-queue="' + esc(t.id) + '">+ Queue</button>' +
+    stateButtons(t) + '</div></div>';
+}
+function playTracks(tracks, queueOnly) {
+  if (!tracks.length) { toast('Nothing to play here yet.', true); return; }
+  var startAt = state.queue.length;
+  tracks.forEach(function (t) { queueTrack(t, false, 0); });
+  if (queueOnly) { toast(tracks.length + ' added to queue.'); return; }
+  playQueueIndex(startAt, tracks[0].position > 5 ? tracks[0].position : 0);
+  setArea('play');
+}
+function toggleTrackState(btn, field) {
+  var id = btn.getAttribute(field === 'favorite' ? 'data-fav' : 'data-played');
+  var track = trackCache[id];
+  var next = !(track && track[field]);
+  var body = {}; body[field] = next;
+  api('/api/tracks/' + encodeURIComponent(id) + '/state', { method: 'POST', body: body })
+    .then(function (r) {
+      if (track) track[field] = r[field];
+      btn.classList.toggle('is-on', r[field]);
+      btn.setAttribute('aria-pressed', String(r[field]));
+      toast(field === 'favorite'
+        ? (r.favorite ? 'Added to favourites ♥' : 'Removed from favourites.')
+        : (r.played ? 'Marked ' + (track && isVideo(track) ? 'watched ✓' : 'played ✓')
+                    : 'Marked not ' + (track && isVideo(track) ? 'watched.' : 'played.')));
+      if (state.mediaTab === 'home') loadHome();
+    }).catch(function (err) { toast(err.message, true); });
+}
+function mediaClick(e) {
+  var fav = e.target.closest('[data-fav]');
+  var played = e.target.closest('[data-played]');
+  var play = e.target.closest('[data-card-play]');
+  var queue = e.target.closest('[data-card-queue]');
+  var cast = e.target.closest('[data-card-cast]');
+  var detail = e.target.closest('[data-card-detail]');
+  var gPlay = e.target.closest('[data-group-play]');
+  var gDetail = e.target.closest('[data-group-detail]');
+  var homeTab = e.target.closest('[data-home-tab]');
+  if (fav) return toggleTrackState(fav, 'favorite');
+  if (played) return toggleTrackState(played, 'played');
+  if (homeTab) return setMediaTab(homeTab.getAttribute('data-home-tab'));
+  if (play || queue || cast) {
+    var btn = play || queue || cast;
+    var id = btn.getAttribute('data-card-play') || btn.getAttribute('data-card-queue') ||
+             btn.getAttribute('data-card-cast');
+    var track = trackCache[id];
+    if (!track) return;
+    if (play) { queueTrack(track, true, Number(play.getAttribute('data-resume')) || 0); setArea('play'); }
+    else if (queue) { queueTrack(track, false, 0); toast('Added to queue: ' + track.title); }
+    else openPlayOn([track.id], track.title);
+    return;
+  }
+  if (detail) return openDetail('movie', '', '', detail.getAttribute('data-detail-id'));
+  if (gDetail) return openDetail(gDetail.getAttribute('data-group-detail'),
+    gDetail.getAttribute('data-group-name'), gDetail.getAttribute('data-group-artist'), '');
+  if (gPlay) {
+    var kind = gPlay.getAttribute('data-group-play');
+    var item = state.catalogItems.filter(function (i) {
+      return i.kind === kind && i.name === gPlay.getAttribute('data-group-name') &&
+        (i.artist || '') === gPlay.getAttribute('data-group-artist');
+    })[0];
+    if (item) playTracks(item.episodes || item.tracks || [], false);
+    return;
+  }
+  if (e.target.closest('[data-detail-close]')) { $('mediaDetail').hidden = true; return; }
+  if (e.target.closest('[data-detail-playall]')) return playTracks(state.detailTracks, false);
+  if (e.target.closest('[data-detail-queueall]')) return playTracks(state.detailTracks, true);
+  if (e.target.closest('[data-detail-cast]')) {
+    return openPlayOn(state.detailTracks.map(function (t) { return t.id; }), 'Album');
+  }
+}
+$('area-media').addEventListener('click', mediaClick);
+var globalDebounce = null;
+$('globalSearch').addEventListener('input', function () {
+  clearTimeout(globalDebounce);
+  globalDebounce = setTimeout(function () {
+    var q = $('globalSearch').value.trim();
+    if (!q) {
+      $('searchResults').innerHTML = '<p class="muted">Start typing — search covers every library on this server.</p>';
+      return;
+    }
+    api('/api/search?q=' + encodeURIComponent(q)).then(function (r) {
+      r.tracks.forEach(function (t) { trackCache[t.id] = t; });
+      var html = '';
+      if (r.shows.length) html += '<h3>Shows</h3><div class="row wrap">' + r.shows.map(function (name) {
+        return '<button type="button" class="btn" data-group-detail="show" data-group-name="' +
+          esc(name) + '" data-group-artist="">' + esc(name) + '</button>';
+      }).join('') + '</div>';
+      if (r.albums.length) html += '<h3>Albums</h3><div class="row wrap">' + r.albums.map(function (a) {
+        return '<button type="button" class="btn" data-group-detail="album" data-group-name="' +
+          esc(a.name) + '" data-group-artist="' + esc(a.artist) + '">' +
+          esc(a.name) + ' · ' + esc(a.artist) + '</button>';
+      }).join('') + '</div>';
+      if (r.artists.length) html += '<h3>Artists</h3><div class="row wrap">' + r.artists.map(function (name) {
+        return '<button type="button" class="btn" data-group-detail="artist" data-group-name="' +
+          esc(name) + '" data-group-artist="">' + esc(name) + '</button>';
+      }).join('') + '</div>';
+      html += '<h3>Tracks &amp; episodes</h3>' + (r.tracks.length
+        ? '<div class="track-list">' + r.tracks.map(detailRow).join('') + '</div>'
+        : '<p class="muted">No matches for “' + esc(q) + '”.</p>');
+      $('searchResults').innerHTML = html;
+    }).catch(function (err) {
+      $('searchResults').innerHTML = '<p class="error-text">' + esc(err.message) + '</p>';
+    });
+  }, 350);
 });
 
 /* ---------- KirraCast ---------- */

@@ -185,10 +185,56 @@
 
     <!-- KirraMedia -->
     <section id="area-media" class="area" hidden>
-      <div class="area-head"><img src="icon-media-192.png" alt="" width="44" height="44"><div><h1>KirraMedia</h1><p>Your library, folders, search and playlists — stored on your own machine.</p></div></div>
+      <div class="area-head"><img src="icon-media-192.png" alt="" width="44" height="44"><div><h1>KirraMedia</h1><p>Your movies, shows and music — posters and details from your own files, no online lookup needed.</p></div></div>
 
+      <div class="media-tabs" role="tablist" aria-label="KirraMedia sections">
+        <button type="button" class="btn btn-toggle is-on" data-media-tab="home">Home</button>
+        <button type="button" class="btn btn-toggle" data-media-tab="movies">Movies</button>
+        <button type="button" class="btn btn-toggle" data-media-tab="shows">Shows</button>
+        <button type="button" class="btn btn-toggle" data-media-tab="albums">Music · Albums</button>
+        <button type="button" class="btn btn-toggle" data-media-tab="artists">Music · Artists</button>
+        <button type="button" class="btn btn-toggle" data-media-tab="search">Search</button>
+        <button type="button" class="btn btn-toggle" data-media-tab="folders">Folders &amp; playlists</button>
+      </div>
+
+      <div id="mediaDetail" class="card" hidden></div>
+
+      <div id="mediaTab-home">
+        <div class="card"><h2>Continue watching</h2><div id="homeContinueWatching" class="poster-row"><p class="muted">Loading…</p></div></div>
+        <div class="card"><h2>Continue listening</h2><div id="homeContinueListening" class="poster-row"><p class="muted">Loading…</p></div></div>
+        <div class="card"><h2>Recently added</h2><div id="homeRecent" class="poster-row"><p class="muted">Loading…</p></div></div>
+        <div class="card"><h2>Your favourites</h2><div id="homeFavorites" class="poster-row"><p class="muted">Tap ♥ on any movie, episode or song and it will live here.</p></div></div>
+        <div class="card"><h2>Your libraries</h2><div id="homeLibraries"><p class="muted">Loading…</p></div></div>
+      </div>
+
+      <div id="mediaTab-catalog" hidden>
+        <div class="card">
+          <div class="filters">
+            <label class="grow">Search this section <input id="catalogSearch" type="search" placeholder="Title, artist, album, show…"></label>
+            <label>Show <select id="catalogOnly">
+              <option value="">Everything</option><option value="unplayed">Not watched / played</option>
+              <option value="favorites">Favourites only</option></select></label>
+            <label>Sort <select id="catalogSort">
+              <option value="title">Title A–Z</option><option value="recent">Recently added</option>
+              <option value="year">Year, newest first</option><option value="artist">Artist</option></select></label>
+            <label>Library <select id="catalogLibrary"><option value="">All libraries</option></select></label>
+          </div>
+          <p id="catalogTotal" class="muted"></p>
+          <div id="catalogGrid" class="poster-grid"><p class="muted">Loading…</p></div>
+        </div>
+      </div>
+
+      <div id="mediaTab-search" hidden>
+        <div class="card">
+          <label class="grow">Search everything <input id="globalSearch" type="search" placeholder="Movies, shows, albums, artists, songs…"></label>
+          <div id="searchResults"><p class="muted">Start typing — search covers every library on this server.</p></div>
+        </div>
+      </div>
+
+      <div id="mediaTab-folders" hidden>
       <div class="card">
         <div class="row space-between wrap"><h2>Media folders</h2><button id="addLibraryBtn" class="btn btn-primary" type="button">Add media folder…</button></div>
+        <p class="muted small">Browse and select — never type a path. Choose what the folder mostly holds (music, movies, shows, or mixed) so it lands in the right section. Scanning shows progress and lists any file that could not be read.</p>
         <div id="librariesList"><p class="muted">Loading folders…</p></div>
       </div>
 
@@ -198,13 +244,7 @@
       </div>
 
       <div class="card">
-        <h2>Movies &amp; shows</h2>
-        <p class="muted small">Videos grouped from your folders — a folder is a show, S01E02 in the name is season and episode. No online lookup; names come from your files.</p>
-        <div id="showsList" class="video-grid"><p class="muted">Loading videos…</p></div>
-      </div>
-
-      <div class="card">
-        <h2>Library</h2>
+        <h2>All tracks</h2>
         <div class="row wrap" role="group" aria-label="Filter by type">
           <button type="button" class="btn btn-toggle is-on" data-type-filter="">All</button>
           <button type="button" class="btn btn-toggle" data-type-filter="audio">Music</button>
@@ -257,6 +297,7 @@
           <div id="playlistTracks" class="track-list"></div>
         </div>
       </div>
+      </div>
     </section>
 
     <!-- KirraCast -->
@@ -305,6 +346,8 @@
     <section id="area-help" class="area" hidden>
       <div class="area-head"><span class="help-mark big" aria-hidden="true">?</span><div><h1>Help</h1><p>How KirraPlay Suite works, and its honest limits.</p></div></div>
       <div class="card prose">
+        <h2>Browse your library</h2>
+        <p><strong>KirraMedia → Home</strong> shows Continue watching/listening with your progress, Recently added, and your favourites. <strong>Movies, Shows, Albums and Artists</strong> are poster walls — tap a poster for details, episodes or tracks, then play or queue. ♥ marks a favourite; ✓ marks watched/played; both are per user, so everyone keeps their own place. Search covers everything at once.</p>
         <h2>Add your music</h2>
         <p>Go to <strong>KirraMedia → Add music folder…</strong> and browse to a folder on this machine or NAS — you never type a path. Tap <strong>Scan</strong> and watch the progress; files that could not be read are listed with the reason. Add as many folders as you like.</p>
         <h2>Play in this app</h2>
@@ -364,6 +407,11 @@
       <button id="folderSelectBtn" class="btn btn-primary" type="button" disabled>Select this folder</button>
     </div>
     <label>Library name <input id="folderNameInput" placeholder="e.g. Music"></label>
+    <label>This folder mostly holds
+      <select id="folderKindInput">
+        <option value="mixed">Mixed media</option><option value="music">Music</option>
+        <option value="movies">Movies</option><option value="shows">TV shows</option>
+      </select></label>
     <div id="folderList" class="folder-list"><p class="muted">Loading folders…</p></div>
   </div>
 </div>

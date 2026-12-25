@@ -11,7 +11,7 @@ KirraPlay Suite is three apps in one bundle, made to work together:
 - **KirraCast** — discover and cast. Find network speakers and TVs on your
   home network and send music to them.
 
-Version **0.2.0** (Phase 2 step 1: video). It runs on a Linux computer, a NAS, or a small
+Version **0.3.0** (Phase 2 step 2: KirraMedia library GUI). It runs on a Linux computer, a NAS, or a small
 home server. Everything stays on your own machine and your own network.
 Online metadata lookup is **off by default** — nothing about your library is
 sent anywhere unless you turn that on yourself.

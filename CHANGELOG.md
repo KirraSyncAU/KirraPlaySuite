@@ -2,6 +2,22 @@
 
 All notable changes to KirraPlay Suite are recorded here.
 
+## 0.3.0 — Phase 2 step 2: KirraMedia library GUI (unreleased)
+
+- Home: Continue watching / Continue listening with resume progress,
+  Recently added, Favourites, library counts by type.
+- Poster/card walls for Movies, Shows, Albums and Artists with
+  search, sort (title/recent/year/artist), favourites/unwatched filter
+  and per-library filter; libraries carry a type (music/movies/shows/mixed).
+- Detail pages for movie, show (seasons/episodes), album and artist
+  with play-all / queue-all / Play on… (audio).
+- Global search across tracks, shows, albums and artists.
+- Per-user favourites and watched/played marking (♥ / ✓), auto-marked
+  watched at 90% progress; every user keeps their own state.
+- Offline artwork from folder poster/cover/folder images; online
+  metadata lookup remains off by default.
+- Tests 17/17 (7 Phase 1 + 5 video + 5 library GUI).
+
 ## 0.2.0 — Phase 2 step 1: KirraPlay video (unreleased)
 
 - Video library scan (MP4/MKV/WebM/AVI/MOV/WMV/FLV/MPG/TS/3GP/OGV) in the

@@ -20,7 +20,7 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 APP_NAME = "KirraPlay Suite"
 AUDIO_EXTS = {".mp3", ".flac", ".ogg", ".oga", ".wav", ".m4a", ".aac", ".opus"}
 VIDEO_EXTS = {".mp4", ".m4v", ".mkv", ".webm", ".avi", ".mov", ".wmv",
@@ -97,6 +97,11 @@ CREATE TABLE IF NOT EXISTS kirra_rooms(
 CREATE TABLE IF NOT EXISTS kirra_room_members(
   room_id INTEGER NOT NULL, device_id TEXT NOT NULL,
   PRIMARY KEY(room_id, device_id));
+CREATE TABLE IF NOT EXISTS user_state(
+  user_id INTEGER NOT NULL, track_id INTEGER NOT NULL,
+  favorite INTEGER DEFAULT 0, played INTEGER DEFAULT 0,
+  play_count INTEGER DEFAULT 0, last_played INTEGER DEFAULT 0,
+  PRIMARY KEY(user_id, track_id));
 CREATE TABLE IF NOT EXISTS audit(
   id INTEGER PRIMARY KEY, at INTEGER NOT NULL, username TEXT DEFAULT '',
   action TEXT NOT NULL, detail TEXT DEFAULT '');
@@ -113,6 +118,9 @@ def init_db():
         c.executescript(SCHEMA)
         # Migrate pre-video databases in place (Phase 2 video support).
         cols = {r[1] for r in c.execute("PRAGMA table_info(tracks)")}
+        lib_cols = {r[1] for r in c.execute("PRAGMA table_info(libraries)")}
+        if "kind" not in lib_cols:
+            c.execute("ALTER TABLE libraries ADD COLUMN kind TEXT DEFAULT 'mixed'")
         for col, ddl in (("media_type", "TEXT DEFAULT 'audio'"),
                          ("show", "TEXT DEFAULT ''"),
                          ("season", "INTEGER DEFAULT 0"),
@@ -120,7 +128,9 @@ def init_db():
                          ("width", "INTEGER DEFAULT 0"),
                          ("height", "INTEGER DEFAULT 0"),
                          ("video_codec", "TEXT DEFAULT ''"),
-                         ("audio_codec", "TEXT DEFAULT ''")):
+                         ("audio_codec", "TEXT DEFAULT ''"),
+                         ("added_at", "INTEGER DEFAULT 0"),
+                         ("art_path", "TEXT DEFAULT ''")):
             if col not in cols:
                 c.execute("ALTER TABLE tracks ADD COLUMN %s %s" % (col, ddl))
         row = c.execute("SELECT value FROM settings WHERE key='stream_secret'").fetchone()
@@ -621,6 +631,31 @@ def _run_transcode(track, job):
         except Exception:
             pass
 
+ART_NAMES = ("poster", "cover", "folder", "album", "front", "artwork")
+ART_EXTS = (".jpg", ".jpeg", ".png", ".webp")
+
+def find_folder_art(media_path):
+    """Offline artwork: poster/cover/folder image beside the file (or one
+    folder up for season/album layouts). Never writes to source folders."""
+    folder = os.path.dirname(media_path)
+    stem = os.path.splitext(os.path.basename(media_path))[0].lower()
+    for base in (folder, os.path.dirname(folder)):
+        try:
+            names = os.listdir(base)
+        except OSError:
+            continue
+        by_stem = {}
+        for name in names:
+            stem2, ext = os.path.splitext(name)
+            if ext.lower() in ART_EXTS:
+                by_stem[stem2.lower()] = os.path.join(base, name)
+        if stem in by_stem:
+            return by_stem[stem]
+        for wanted in ART_NAMES:
+            if wanted in by_stem:
+                return by_stem[wanted]
+    return ""
+
 # --------------------------------------------------------------- libraries
 _scans = {}
 _scans_lock = threading.Lock()
@@ -689,19 +724,20 @@ def _run_scan(library_id, state):
                                 tags.get("width") or 0,
                                 tags.get("height") or 0,
                                 tags.get("video_codec") or "",
-                                tags.get("audio_codec") or "")
+                                tags.get("audio_codec") or "",
+                                int(time.time()), find_folder_art(path))
                         c.execute(
                             "INSERT INTO tracks(library_id,path,title,artist,album,"
                             "genre,year,track_no,duration,format,size,mtime,"
                             "sample_rate,media_type,show,season,episode,width,"
-                            "height,video_codec,audio_codec)"
-                            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+                            "height,video_codec,audio_codec,added_at,art_path)"
+                            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
                             " ON CONFLICT(path) DO UPDATE SET library_id=?,title=?,"
                             "artist=?,album=?,genre=?,year=?,track_no=?,duration=?,"
                             "format=?,size=?,mtime=?,sample_rate=?,media_type=?,"
                             "show=?,season=?,episode=?,width=?,height=?,"
-                            "video_codec=?,audio_codec=?",
-                            vals + vals[:1] + vals[2:])
+                            "video_codec=?,audio_codec=?,art_path=?",
+                            vals + vals[:1] + vals[2:-2] + vals[-1:])
                     state["updated" if old else "added"] += 1
                 except Exception as exc:
                     state["errors"].append({"file": path, "reason": str(exc)})
@@ -720,10 +756,21 @@ def _run_scan(library_id, state):
         state["errors"].append({"file": "", "reason": str(exc)})
     state["done"] = True
 
-def track_dict(row):
+def track_dict(row, state=None):
     d = dict(row)
     path = d.pop("path", "")
+    art = d.pop("art_path", "") or ""
     d.setdefault("media_type", "audio")
+    d["favorite"] = bool(state and state.get("favorite"))
+    d["played"] = bool(state and state.get("played"))
+    d["play_count"] = int(state.get("play_count") or 0) if state else 0
+    d["position"] = float(state.get("position") or 0) if state else 0
+    if art:
+        d["art_url"] = "/api/tracks/%s/art" % d["id"]
+    elif d["media_type"] == "video":
+        d["art_url"] = "/api/tracks/%s/thumb" % d["id"]
+    else:
+        d["art_url"] = "" 
     if d["media_type"] == "video":
         d["browser_playable"] = browser_playable(d)
         d["needs_transcode"] = needs_transcode(d)
@@ -737,6 +784,35 @@ def get_track(track_id):
     with db() as c:
         row = c.execute("SELECT * FROM tracks WHERE id=?", (track_id,)).fetchone()
     return dict(row) if row else None
+
+def user_states(user_id, track_ids=None):
+    """Per-user favorite/played/resume state keyed by track id."""
+    with db() as c:
+        rows = c.execute(
+            "SELECT t.id track_id, COALESCE(s.favorite,0) favorite,"
+            " COALESCE(s.played,0) played, COALESCE(s.play_count,0) play_count,"
+            " COALESCE(p.position,0) position, COALESCE(p.played_at,0) played_at"
+            " FROM tracks t"
+            " LEFT JOIN user_state s ON s.track_id=t.id AND s.user_id=?"
+            " LEFT JOIN progress p ON p.track_id=t.id AND p.user_id=?",
+            (user_id, user_id)).fetchall()
+    out = {r["track_id"]: dict(r) for r in rows}
+    if track_ids is not None:
+        return {i: out.get(i, {}) for i in track_ids}
+    return out
+
+def tracks_with_state(user_id, rows):
+    states = user_states(user_id)
+    return [track_dict(r, states.get(r["id"])) for r in rows]
+
+def mark_played(user_id, track_id, count=True):
+    with _db_lock, db() as c:
+        c.execute(
+            "INSERT INTO user_state(user_id,track_id,played,play_count,last_played)"
+            " VALUES(?,?,1,?,?) ON CONFLICT(user_id,track_id) DO UPDATE SET"
+            " played=1, play_count=play_count+?, last_played=?",
+            (user_id, track_id, 1 if count else 0, int(time.time()),
+             1 if count else 0, int(time.time())))
 
 # --------------------------------------------------------- signed streams
 def sign_stream(track_id, transcode=False, ttl=STREAM_TTL):
@@ -1514,7 +1590,11 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/libraries":
             with db() as c:
                 rows = c.execute(
-                    "SELECT l.*, COUNT(t.id) track_count FROM libraries l"
+                    "SELECT l.*, COUNT(t.id) track_count,"
+                    " SUM(CASE WHEN t.media_type='video' AND COALESCE(t.show,'')='' THEN 1 ELSE 0 END) movie_count,"
+                    " SUM(CASE WHEN t.media_type='video' AND COALESCE(t.show,'')<>'' THEN 1 ELSE 0 END) episode_count,"
+                    " SUM(CASE WHEN COALESCE(t.media_type,'audio')='audio' THEN 1 ELSE 0 END) song_count"
+                    " FROM libraries l"
                     " LEFT JOIN tracks t ON t.library_id=l.id"
                     " GROUP BY l.id ORDER BY l.name").fetchall()
             return self.send_json([dict(r) for r in rows])
@@ -1525,8 +1605,19 @@ class Handler(BaseHTTPRequestHandler):
             if not state:
                 return self.send_error_json(404, "Scan not found")
             return self.send_json(state)
+        if path == "/api/home":
+            return self.api_home(user)
+        if path == "/api/catalog":
+            return self.api_catalog(user, qs)
+        if path == "/api/detail":
+            return self.api_detail(user, qs)
+        if path == "/api/search":
+            return self.api_search(user, qs)
+        m = re.match(r"^/api/tracks/(\d+)/art$", path)
+        if m:
+            return self.api_art(int(m.group(1)))
         if path == "/api/tracks":
-            return self.api_tracks(qs)
+            return self.api_tracks(qs, user)
         if path == "/api/shows":
             return self.api_shows(qs)
         m = re.match(r"^/api/tracks/(\d+)/thumb$", path)
@@ -1604,7 +1695,8 @@ class Handler(BaseHTTPRequestHandler):
                     " JOIN tracks t ON t.id=p.track_id WHERE p.user_id=?"
                     " ORDER BY p.played_at DESC LIMIT 50",
                     (user["id"],)).fetchall()
-            return self.send_json([track_dict(r) | {
+            states = user_states(user["id"])
+            return self.send_json([track_dict(r, states.get(r["id"])) | {
                 "position": r["position"], "played_at": r["played_at"]}
                 for r in rows])
         if path == "/api/cast/rooms":
@@ -1741,7 +1833,273 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def api_tracks(self, qs):
+    # KirraMedia library GUI ------------------------------------------------
+    def api_art(self, track_id):
+        track = get_track(track_id)
+        art = (track or {}).get("art_path") or ""
+        if not track or not art or not os.path.isfile(art):
+            return self.send_error_json(404, "No artwork for that item")
+        ext = os.path.splitext(art)[1].lower()
+        ctype = {".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                 ".png": "image/png", ".webp": "image/webp"}.get(ext, "image/jpeg")
+        with open(art, "rb") as f:
+            body = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "private, max-age=86400")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _continue_rows(self, user, media_type):
+        with db() as c:
+            rows = c.execute(
+                "SELECT t.*, p.position, p.duration pdur, p.played_at"
+                " FROM progress p JOIN tracks t ON t.id=p.track_id"
+                " WHERE p.user_id=? AND COALESCE(t.media_type,'audio')=?"
+                " AND p.position>5 AND (p.duration=0 OR p.position<p.duration*0.92)"
+                " ORDER BY p.played_at DESC LIMIT 24",
+                (user["id"], media_type)).fetchall()
+        states = user_states(user["id"])
+        out = []
+        for r in rows:
+            d = track_dict(r, states.get(r["id"]))
+            d["position"] = r["position"]
+            d["progress_pct"] = (round(100 * r["position"] / r["pdur"])
+                                 if r["pdur"] else 0)
+            out.append(d)
+        return out
+
+    def api_home(self, user):
+        states = user_states(user["id"])
+        with db() as c:
+            recent = c.execute(
+                "SELECT * FROM tracks ORDER BY COALESCE(added_at,0) DESC, id DESC"
+                " LIMIT 24").fetchall()
+            favs = c.execute(
+                "SELECT t.* FROM user_state s JOIN tracks t ON t.id=s.track_id"
+                " WHERE s.user_id=? AND s.favorite=1 ORDER BY s.last_played DESC"
+                " LIMIT 24", (user["id"],)).fetchall()
+            counts = {r[0]: r[1] for r in c.execute(
+                "SELECT COALESCE(media_type,'audio'), COUNT(*) FROM tracks"
+                " GROUP BY media_type")}
+            movies = c.execute(
+                "SELECT COUNT(*) FROM tracks WHERE media_type='video'"
+                " AND COALESCE(show,'')=''").fetchone()[0]
+            shows = c.execute(
+                "SELECT COUNT(DISTINCT show) FROM tracks WHERE media_type='video'"
+                " AND COALESCE(show,'')<>''").fetchone()[0]
+            albums = c.execute(
+                "SELECT COUNT(DISTINCT album) FROM tracks"
+                " WHERE COALESCE(media_type,'audio')='audio' AND album<>''").fetchone()[0]
+            artists = c.execute(
+                "SELECT COUNT(DISTINCT artist) FROM tracks"
+                " WHERE COALESCE(media_type,'audio')='audio' AND artist<>''").fetchone()[0]
+        return self.send_json({
+            "continue_watching": self._continue_rows(user, "video"),
+            "continue_listening": self._continue_rows(user, "audio"),
+            "recently_added": [track_dict(r, states.get(r["id"])) for r in recent],
+            "favorites": [track_dict(r, states.get(r["id"])) for r in favs],
+            "counts": {"movies": movies, "shows": shows, "albums": albums,
+                       "artists": artists, "songs": counts.get("audio", 0),
+                       "videos": counts.get("video", 0)}})
+
+    def api_catalog(self, user, qs):
+        kind = qs.get("kind", ["movies"])[0]
+        q = qs.get("q", [""])[0].strip()
+        sort = qs.get("sort", ["title"])[0]
+        only = qs.get("only", [""])[0]      # favorites | unplayed
+        library_id = qs.get("library_id", [""])[0]
+        states = user_states(user["id"])
+        where, args = [], []
+        if library_id.isdigit():
+            where.append("library_id=?"); args.append(int(library_id))
+        if q:
+            where.append("(title LIKE ? OR artist LIKE ? OR album LIKE ?"
+                         " OR show LIKE ? OR genre LIKE ?)")
+            args += ["%" + q + "%"] * 5
+        clause = (" AND " + " AND ".join(where)) if where else ""
+        with db() as c:
+            if kind == "movies":
+                rows = c.execute(
+                    "SELECT * FROM tracks WHERE media_type='video'"
+                    " AND COALESCE(show,'')=''" + clause, args).fetchall()
+                items = [track_dict(r, states.get(r["id"])) for r in rows]
+            elif kind == "shows":
+                rows = c.execute(
+                    "SELECT * FROM tracks WHERE media_type='video'"
+                    " AND COALESCE(show,'')<>''" + clause +
+                    " ORDER BY show COLLATE NOCASE, season, episode", args).fetchall()
+                grouped = {}
+                for r in rows:
+                    t = track_dict(r, states.get(r["id"]))
+                    g = grouped.setdefault(t["show"], {
+                        "kind": "show", "name": t["show"], "episodes": [],
+                        "seasons": [], "art_url": t.get("art_url", ""),
+                        "year": t.get("year") or 0, "added_at": t.get("added_at") or 0})
+                    g["episodes"].append(t)
+                    if t.get("season") and t["season"] not in g["seasons"]:
+                        g["seasons"].append(t["season"])
+                    g["added_at"] = max(g["added_at"], t.get("added_at") or 0)
+                items = []
+                for g in grouped.values():
+                    g["seasons"].sort()
+                    g["episode_count"] = len(g["episodes"])
+                    g["unplayed_count"] = sum(1 for e in g["episodes"]
+                                              if not e["played"])
+                    g["favorite"] = any(e["favorite"] for e in g["episodes"])
+                    g["played"] = g["unplayed_count"] == 0
+                    g["first_unplayed_id"] = next(
+                        (e["id"] for e in g["episodes"] if not e["played"]),
+                        g["episodes"][0]["id"] if g["episodes"] else None)
+                    items.append(g)
+            elif kind in ("albums", "artists"):
+                rows = c.execute(
+                    "SELECT * FROM tracks WHERE COALESCE(media_type,'audio')='audio'"
+                    + clause + " ORDER BY artist COLLATE NOCASE,"
+                    " album COLLATE NOCASE, track_no, title", args).fetchall()
+                grouped = {}
+                for r in rows:
+                    t = track_dict(r, states.get(r["id"]))
+                    if kind == "albums":
+                        key = (t.get("artist") or "Unknown artist",
+                               t.get("album") or "Unknown album")
+                        g = grouped.setdefault(key, {
+                            "kind": "album", "name": key[1], "artist": key[0],
+                            "tracks": [], "art_url": t.get("art_url", ""),
+                            "year": t.get("year") or 0,
+                            "added_at": t.get("added_at") or 0})
+                    else:
+                        key = t.get("artist") or "Unknown artist"
+                        g = grouped.setdefault(key, {
+                            "kind": "artist", "name": key, "tracks": [],
+                            "albums": [], "art_url": t.get("art_url", ""),
+                            "added_at": t.get("added_at") or 0})
+                        if t.get("album") and t["album"] not in g["albums"]:
+                            g["albums"].append(t["album"])
+                    g["tracks"].append(t)
+                    if not g["art_url"]:
+                        g["art_url"] = t.get("art_url", "")
+                    g["added_at"] = max(g["added_at"], t.get("added_at") or 0)
+                items = []
+                for g in grouped.values():
+                    g["track_count"] = len(g["tracks"])
+                    g["favorite"] = any(t["favorite"] for t in g["tracks"])
+                    g["played"] = all(t["played"] for t in g["tracks"])
+                    items.append(g)
+            else:
+                return self.send_error_json(400, "Unknown library section")
+        if only == "favorites":
+            items = [i for i in items if i.get("favorite")]
+        elif only == "unplayed":
+            items = [i for i in items if not i.get("played")]
+        keyfns = {
+            "title": lambda i: (i.get("title") or i.get("name") or "").lower(),
+            "year": lambda i: (-(i.get("year") or 0),
+                               (i.get("title") or i.get("name") or "").lower()),
+            "recent": lambda i: -(i.get("added_at") or 0),
+            "artist": lambda i: ((i.get("artist") or i.get("name") or "").lower(),
+                                 (i.get("title") or i.get("name") or "").lower()),
+        }
+        items.sort(key=keyfns.get(sort, keyfns["title"]))
+        return self.send_json({"kind": kind, "items": items, "total": len(items)})
+
+    def api_detail(self, user, qs):
+        kind = qs.get("kind", [""])[0]
+        states = user_states(user["id"])
+        with db() as c:
+            if kind == "movie":
+                tid = qs.get("id", [""])[0]
+                row = c.execute("SELECT * FROM tracks WHERE id=?",
+                                (tid,)).fetchone() if tid.isdigit() else None
+                if not row:
+                    return self.send_error_json(404, "Movie not found")
+                item = track_dict(row, states.get(row["id"]))
+                return self.send_json({"kind": "movie", "item": item,
+                                       "tracks": [item]})
+            if kind == "show":
+                name = qs.get("name", [""])[0]
+                rows = c.execute(
+                    "SELECT * FROM tracks WHERE media_type='video' AND show=?"
+                    " ORDER BY season, episode, title", (name,)).fetchall()
+                if not rows:
+                    return self.send_error_json(404, "Show not found")
+                tracks = [track_dict(r, states.get(r["id"])) for r in rows]
+                seasons = {}
+                for t in tracks:
+                    seasons.setdefault(t.get("season") or 0, []).append(t)
+                return self.send_json({
+                    "kind": "show", "name": name, "tracks": tracks,
+                    "art_url": tracks[0].get("art_url", ""),
+                    "seasons": [{"season": k, "episodes": v}
+                                for k, v in sorted(seasons.items())]})
+            if kind == "album":
+                artist, album = qs.get("artist", [""])[0], qs.get("name", [""])[0]
+                rows = c.execute(
+                    "SELECT * FROM tracks WHERE COALESCE(media_type,'audio')='audio'"
+                    " AND artist=? AND album=? ORDER BY track_no, title",
+                    (artist, album)).fetchall()
+                if not rows:
+                    return self.send_error_json(404, "Album not found")
+                tracks = [track_dict(r, states.get(r["id"])) for r in rows]
+                return self.send_json({
+                    "kind": "album", "name": album, "artist": artist,
+                    "year": tracks[0].get("year") or 0,
+                    "art_url": next((t["art_url"] for t in tracks
+                                     if t.get("art_url")), ""),
+                    "tracks": tracks})
+            if kind == "artist":
+                name = qs.get("name", [""])[0]
+                rows = c.execute(
+                    "SELECT * FROM tracks WHERE COALESCE(media_type,'audio')='audio'"
+                    " AND artist=? ORDER BY album COLLATE NOCASE, track_no, title",
+                    (name,)).fetchall()
+                if not rows:
+                    return self.send_error_json(404, "Artist not found")
+                tracks = [track_dict(r, states.get(r["id"])) for r in rows]
+                albums = {}
+                for t in tracks:
+                    albums.setdefault(t.get("album") or "Unknown album",
+                                      []).append(t)
+                return self.send_json({
+                    "kind": "artist", "name": name, "tracks": tracks,
+                    "art_url": next((t["art_url"] for t in tracks
+                                     if t.get("art_url")), ""),
+                    "albums": [{"name": k, "tracks": v,
+                                "art_url": next((t["art_url"] for t in v
+                                                 if t.get("art_url")), "")}
+                               for k, v in sorted(albums.items(),
+                                                  key=lambda kv: kv[0].lower())]})
+        return self.send_error_json(400, "Unknown detail kind")
+
+    def api_search(self, user, qs):
+        q = qs.get("q", [""])[0].strip()
+        if not q:
+            return self.send_json({"tracks": [], "shows": [], "albums": [],
+                                   "artists": []})
+        like = "%" + q + "%"
+        states = user_states(user["id"])
+        with db() as c:
+            rows = c.execute(
+                "SELECT * FROM tracks WHERE title LIKE ? OR artist LIKE ?"
+                " OR album LIKE ? OR show LIKE ? OR genre LIKE ?"
+                " ORDER BY title COLLATE NOCASE LIMIT 100",
+                (like,) * 5).fetchall()
+            shows = [r[0] for r in c.execute(
+                "SELECT DISTINCT show FROM tracks WHERE show LIKE ?"
+                " ORDER BY show COLLATE NOCASE LIMIT 24", (like,))]
+            albums = [{"artist": r[0], "name": r[1]} for r in c.execute(
+                "SELECT DISTINCT artist, album FROM tracks WHERE album LIKE ?"
+                " AND album<>'' ORDER BY album COLLATE NOCASE LIMIT 24", (like,))]
+            artists = [r[0] for r in c.execute(
+                "SELECT DISTINCT artist FROM tracks WHERE artist LIKE ?"
+                " AND artist<>'' ORDER BY artist COLLATE NOCASE LIMIT 24", (like,))]
+        return self.send_json({
+            "tracks": [track_dict(r, states.get(r["id"])) for r in rows],
+            "shows": shows, "albums": albums, "artists": artists})
+
+
+    def api_tracks(self, qs, user=None):
         where, args = [], []
         q = qs.get("q", [""])[0].strip()
         if q:
@@ -1784,8 +2142,9 @@ class Handler(BaseHTTPRequestHandler):
             rows = c.execute("SELECT * FROM tracks" + clause +
                              " ORDER BY " + order + " LIMIT ? OFFSET ?",
                              args + [limit, offset]).fetchall()
-        return self.send_json({"tracks": [track_dict(r) for r in rows],
-                               "total": total})
+        tracks = (tracks_with_state(user["id"], rows) if user
+                  else [track_dict(r) for r in rows])
+        return self.send_json({"tracks": tracks, "total": total})
 
     # API: POST -----------------------------------------------------------
     def api_post(self, path, body):
@@ -1856,6 +2215,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.require_admin():
                 return
             name = (body.get("name") or "").strip() or "Music"
+            kind = body.get("kind") if body.get("kind") in (
+                "mixed", "music", "movies", "shows") else "mixed"
             lib_path = os.path.normpath(body.get("path") or "")
             if not os.path.isdir(lib_path):
                 return self.send_error_json(
@@ -1863,14 +2224,16 @@ class Handler(BaseHTTPRequestHandler):
                          "folder browser")
             with _db_lock, db() as c:
                 try:
-                    cur = c.execute("INSERT INTO libraries(name,path) VALUES(?,?)",
-                                    (name, lib_path))
+                    cur = c.execute(
+                        "INSERT INTO libraries(name,path,kind) VALUES(?,?,?)",
+                        (name, lib_path, kind))
                     lib_id = cur.lastrowid
                 except sqlite3.IntegrityError:
                     return self.send_error_json(409, "That folder is already "
                                                 "a library")
             audit(user["username"], "library_added", lib_path)
-            return self.send_json({"id": lib_id, "name": name, "path": lib_path})
+            return self.send_json({"id": lib_id, "name": name,
+                                   "path": lib_path, "kind": kind})
         m = re.match(r"^/api/libraries/(\d+)/scan$", path)
         if m:
             if not self.require_admin():
@@ -1895,16 +2258,42 @@ class Handler(BaseHTTPRequestHandler):
             track_id = body.get("track_id")
             if not get_track(track_id or 0):
                 return self.send_error_json(404, "Track not found")
+            pos = float(body.get("position") or 0)
+            dur = float(body.get("duration") or 0)
             with _db_lock, db() as c:
                 c.execute(
                     "INSERT INTO progress VALUES(?,?,?,?,?)"
                     " ON CONFLICT(user_id,track_id) DO UPDATE SET position=?,"
                     "duration=?,played_at=?",
-                    (user["id"], track_id, float(body.get("position") or 0),
-                     float(body.get("duration") or 0), int(time.time()),
-                     float(body.get("position") or 0),
-                     float(body.get("duration") or 0), int(time.time())))
+                    (user["id"], track_id, pos, dur, int(time.time()),
+                     pos, dur, int(time.time())))
+            if dur > 0 and pos >= dur * 0.9:
+                mark_played(user["id"], track_id)
             return self.send_json({"ok": True})
+        m = re.match(r"^/api/tracks/(\d+)/state$", path)
+        if m:
+            track = get_track(int(m.group(1)))
+            if not track:
+                return self.send_error_json(404, "Track not found")
+            with _db_lock, db() as c:
+                c.execute(
+                    "INSERT INTO user_state(user_id,track_id) VALUES(?,?)"
+                    " ON CONFLICT(user_id,track_id) DO NOTHING",
+                    (user["id"], track["id"]))
+                if "favorite" in body:
+                    c.execute("UPDATE user_state SET favorite=? WHERE"
+                              " user_id=? AND track_id=?",
+                              (1 if body.get("favorite") else 0,
+                               user["id"], track["id"]))
+                if "played" in body:
+                    c.execute("UPDATE user_state SET played=?, last_played=?"
+                              " WHERE user_id=? AND track_id=?",
+                              (1 if body.get("played") else 0,
+                               int(time.time()), user["id"], track["id"]))
+            st = user_states(user["id"]).get(track["id"], {})
+            return self.send_json({"ok": True,
+                                   "favorite": bool(st.get("favorite")),
+                                   "played": bool(st.get("played"))})
         if path == "/api/cast/discover":
             found = ssdp_discover()
             for dev in found:
