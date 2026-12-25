@@ -191,7 +191,21 @@ def record_login(username, ok):
 # the app's own login. Flow: authorization code + userinfo lookup; the
 # KirraNAS username becomes the Suite username, admin claim honoured.
 OIDC = {k: os.environ.get("KIRRAPLAY_OIDC_" + k, "")
-        for k in ("ISSUER", "CLIENT_ID", "CLIENT_SECRET", "REDIRECT_URI")}
+        for k in ("ISSUER", "CLIENT_ID", "CLIENT_SECRET", "REDIRECT_URI",
+                  "CA_FILE")}
+
+def _oidc_ssl_context():
+    """TLS context for KirraNAS issuer calls. KirraNAS serves HTTPS with
+    its own CA, so the bundle passes KIRRAPLAY_OIDC_CA_FILE pointing at
+    that CA; without it, system trust applies."""
+    import ssl
+    if OIDC.get("CA_FILE") and os.path.isfile(OIDC["CA_FILE"]):
+        return ssl.create_default_context(cafile=OIDC["CA_FILE"])
+    return None
+
+def _oidc_urlopen(req, timeout=10):
+    return urllib.request.urlopen(req, timeout=timeout,
+                                  context=_oidc_ssl_context())
 
 def oidc_enabled():
     return bool(OIDC["ISSUER"] and OIDC["CLIENT_ID"])
@@ -200,7 +214,7 @@ _oidc_doc = {}
 def oidc_discovery():
     if not _oidc_doc:
         url = OIDC["ISSUER"].rstrip("/") + "/.well-known/openid-configuration"
-        with urllib.request.urlopen(url, timeout=10) as r:
+        with _oidc_urlopen(url) as r:
             _oidc_doc.update(json.loads(r.read().decode()))
     return _oidc_doc
 
@@ -1147,12 +1161,12 @@ class Handler(BaseHTTPRequestHandler):
                 "redirect_uri": redirect, "client_id": OIDC["CLIENT_ID"],
                 "client_secret": OIDC["CLIENT_SECRET"]}).encode()
             req = urllib.request.Request(doc["token_endpoint"], data=data)
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with _oidc_urlopen(req) as r:
                 tokens = json.loads(r.read().decode())
             req = urllib.request.Request(
                 doc["userinfo_endpoint"],
                 headers={"Authorization": "Bearer " + tokens["access_token"]})
-            with urllib.request.urlopen(req, timeout=10) as r:
+            with _oidc_urlopen(req) as r:
                 claims = json.loads(r.read().decode())
         except Exception as exc:
             return self.send_error_json(502, "KirraNAS sign-in failed: %s" % exc)

@@ -53,3 +53,4 @@ Copyright contact: KirraSyncAU@gmail.com.
 - Style B icons (midnight glass, line icons) chosen by Rasel 25 Dec 2026 and wired into the app, PWA manifest and KirraNAS bundle manifest; bundle name confirmed as KirraPlay Suite.
 - Your rooms: create your own rooms in KirraCast, group speakers into them (Sonos members join the coordinator in true sync via x-rincon; other speakers get the same stream), group volume, ungroup, rename/delete rooms, and rename speakers (Sonos: set on the speaker itself). Tests 7/7.
 - Split into four KirraSyncAU repos (KirraPlay, KirraMedia, KirraCast, KirraPlaySuite); suite is source of truth, tools/sync_repos.py regenerates app repos; Style B SVG icons added for text-only pushes.
+- Landing sign-in: setup-wizard button for app-only users before setup; after setup only KirraNAS SSO or app-user sign-in (Rasel 26 Dec 2026).

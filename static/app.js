@@ -153,8 +153,14 @@ function showLogin() {
   $('logoutBtn').hidden = true;
   stopCastPolling();
   var oidc = !!(state.status && state.status.oidc_enabled);
+  var needsSetup = !!(state.status && state.status.needs_setup);
   $('oidcBtn').hidden = !oidc;
-  $('oidcOr').hidden = !oidc;
+  $('oidcOr').hidden = !oidc || needsSetup;
+  /* Landing rule (Rasel 26 Dec 2026): before setup, offer the setup
+     wizard for app-only users beside SSO; once setup is done, only
+     SSO or app-user sign-in remain. */
+  $('setupChoice').hidden = !needsSetup;
+  $('loginForm').hidden = needsSetup;
   showOnly('loginView');
 }
 function enterApp() {
@@ -178,8 +184,7 @@ function boot() {
     state.status = status;
     state.user = status.user || null;
     updateHelpStatus();
-    if (status.needs_setup) { showOnly('wizardView'); }
-    else if (!state.user) { showLogin(); }
+    if (!state.user) { showLogin(); }
     else { enterApp(); }
   }).catch(function (err) {
     $('bootLoading').textContent = 'Could not reach the KirraPlay Suite server: ' + err.message + ' — check the server is running, then reload.';
@@ -203,6 +208,8 @@ $('loginForm').addEventListener('submit', function (e) {
     .catch(function (err) { $('loginError').textContent = err.message; })
     .then(done);
 });
+$('setupBtn').addEventListener('click', function () { showOnly('wizardView'); });
+$('wizBackBtn').addEventListener('click', function () { showLogin(); });
 $('logoutBtn').addEventListener('click', function () {
   api('/api/logout', { method: 'POST', body: {} })
     .then(function () { toast('Signed out.'); showLogin(); })
