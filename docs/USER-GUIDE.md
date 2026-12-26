@@ -161,9 +161,11 @@ server can hear the local network. If nothing appears:
 
 - **Same network?** The server and devices must be on the same home
   network. Guest Wi-Fi is deliberately walled off.
-- **Network segments (VLANs)?** Discovery announcements usually do not
-  cross between segments without a reflector/repeater on the router.
-  Adding by address (below) can still work across segments.
+- **Network segments (VLANs) / other subnets?** Discovery announcements
+  usually do not cross between segments. Enter those subnets under
+  KirraCast **Scan subnets** (for example `192.168.22.0/24`) and Discover
+  checks every address there directly — blank means the default scan.
+  Adding by address (below) can also work across segments.
 - **TV awake?** Many TVs only announce themselves while on, and some
   need network media sharing / DLNA enabled in network settings.
 - **Running in Docker?** Discovery needs host networking; the supplied
@@ -286,3 +288,6 @@ straight away. Conversion needs FFmpeg on the server.
 
 Speakers play **audio only**: "Play on…" is for music. Video stays on the
 screen you are watching, and the app says so instead of pretending.
+
+
+**Speakers on another subnet?** In KirraCast, **Scan subnets** is optional: leave it blank for the default network scan, or enter subnets such as `192.168.11.0/24, 192.168.22.0/24` and Discover checks every address in them directly (progress and cancel shown), merged with the default results. Private home-network ranges only, up to 4,096 addresses; the server must be able to route to those subnets.

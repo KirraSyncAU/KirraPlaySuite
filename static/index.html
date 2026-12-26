@@ -371,6 +371,23 @@
           <button id="discoverBtn" class="btn btn-primary" type="button">Discover speakers &amp; TVs</button>
           <span id="castStatus" class="muted" role="status"></span>
         </div>
+        <form id="scanSettingsForm" class="manual-form">
+          <label>Scan subnets (optional)
+            <input id="scanSubnets" placeholder="192.168.11.0/24, 192.168.22.0/24" autocomplete="off">
+          </label>
+          <p class="muted small">Leave blank for the default network scan. Enter one or more subnets (separated by commas) to scan the wide network as well — every address in each subnet is checked directly, so speakers on another subnet or VLAN can be found if this server can reach them. Private home-network ranges only, up to 4,096 addresses.</p>
+          <div class="row wrap">
+            <button class="btn" type="submit">Save scan subnets</button>
+            <span id="scanSettingsStatus" class="muted small" role="status"></span>
+          </div>
+          <div id="castScanProgress" hidden>
+            <div class="progress" role="progressbar" aria-label="Speaker scan progress"><div id="castScanBar" class="progress-bar"></div></div>
+            <div class="row wrap">
+              <span id="castScanText" class="muted small" role="status"></span>
+              <button id="castScanCancel" class="btn" type="button">Cancel scan</button>
+            </div>
+          </div>
+        </form>
         <form id="manualAddForm" class="row wrap manual-form">
           <label class="grow">Add a speaker or TV by address
             <input id="manualAddress" placeholder="192.168.1.50" autocomplete="off">
@@ -399,7 +416,7 @@
         <ul class="checklist">
           <li><strong>Same network:</strong> this server and the speakers must be on the same home network.</li>
           <li><strong>Guest Wi-Fi:</strong> speakers on a guest Wi-Fi network usually cannot be seen from the main network — move them to the main Wi-Fi.</li>
-          <li><strong>Separate VLANs:</strong> if speakers sit on a different VLAN, discovery will not cross over unless your router is set up to allow it.</li>
+          <li><strong>Separate VLANs / subnets:</strong> enter those subnets under <strong>Scan subnets</strong> above (for example 192.168.22.0/24) and Discover checks every address there directly, as long as this server can route to them. Leave it blank for the default network scan.</li>
           <li><strong>Docker networking:</strong> if KirraPlay Suite runs in Docker, it needs host networking so it can hear speakers announcing themselves.</li>
           <li><strong>Power &amp; app check:</strong> confirm the speaker is powered on and visible in its own app, then tap Discover again — or add it by address above.</li>
         </ul>

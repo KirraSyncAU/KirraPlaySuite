@@ -153,7 +153,7 @@ function setArea(area) {
     btn.classList.toggle('is-active', btn.getAttribute('data-area') === area);
   });
   closeSideNav();
-  if (area === 'cast') { loadRooms(); startCastPolling(); } else { stopCastPolling(); }
+  if (area === 'cast') { loadRooms(); loadScanSettings(); startCastPolling(); } else { stopCastPolling(); }
   if (area === 'media') { loadLibraries().then(function () { setMediaTab(state.mediaTab || 'home'); }); }
   if (area === 'play') { loadRecent(); }
   window.scrollTo(0, 0);
@@ -1865,19 +1865,76 @@ $('roomsList').addEventListener('change', function (e) {
   if (!dur) return;
   castAction(seek.getAttribute('data-room-seek'), 'seek', { position: (Number(seek.value) / 1000) * dur }, 'Seeked.');
 });
+var castScanId = null;
+function loadScanSettings() {
+  return api('/api/cast/scan-settings').then(function (data) {
+    $('scanSubnets').value = data.subnets || '';
+    $('scanSettingsStatus').textContent = data.subnets
+      ? ('Wide scan on: ' + data.hosts + ' addresses across ' + data.subnets + '.')
+      : 'Default network scan (no subnets entered).';
+  }).catch(function () { /* older server: leave blank */ });
+}
+$('scanSettingsForm').addEventListener('submit', function (e) {
+  e.preventDefault();
+  api('/api/cast/scan-settings', { method: 'POST',
+      body: { subnets: $('scanSubnets').value.trim() } })
+    .then(function (data) {
+      $('scanSubnets').value = data.subnets || '';
+      $('scanSettingsStatus').textContent = data.subnets
+        ? ('Saved. Discover will scan ' + data.hosts + ' addresses across ' + data.subnets + ', plus the default network.')
+        : 'Saved. Discover will use the default network scan.';
+      toast('Scan subnets saved.');
+    })
+    .catch(function (err) { toast(err.message, true); });
+});
+function pollCastScan(done) {
+  if (!castScanId) { done(); return; }
+  api('/api/cast/discover/' + castScanId, { timeout: 10000 }).then(function (st) {
+    $('castScanProgress').hidden = false;
+    $('castScanBar').style.width = (st.percent || 0) + '%';
+    $('castScanText').textContent = 'Scanning ' + st.subnets + ' — ' +
+      st.checked + ' of ' + st.total + ' addresses (' + (st.percent || 0) +
+      '%), ' + st.found + ' found so far…';
+    if (st.status === 'running') {
+      setTimeout(function () { pollCastScan(done); }, 800);
+      return;
+    }
+    castScanId = null;
+    $('castScanProgress').hidden = true;
+    loadRooms().then(function () {
+      if (st.status === 'cancelled') toast('Scan cancelled — ' + st.found + ' device(s) found before cancelling.');
+      else if (st.status === 'error') toast(st.error || 'The scan stopped.', true);
+      else toast(st.found ? ('Found ' + st.found + (st.found === 1 ? ' device.' : ' devices.'))
+                          : 'No speakers or TVs found on those subnets or the default network.', !st.found);
+      done();
+    });
+  }).catch(function (err) {
+    castScanId = null; $('castScanProgress').hidden = true;
+    toast(err.message, true); done();
+  });
+}
+$('castScanCancel').addEventListener('click', function () {
+  if (!castScanId) return;
+  api('/api/cast/discover/' + castScanId + '/cancel', { method: 'POST', body: {} })
+    .catch(function (err) { toast(err.message, true); });
+});
 $('discoverBtn').addEventListener('click', function () {
   var done = busy($('discoverBtn'), 'Discovering…');
-  $('castStatus').textContent = 'Looking for speakers and TVs on your network… this can take a few seconds.';
-  api('/api/cast/discover', { method: 'POST', body: {} })
+  var subnets = $('scanSubnets').value.trim();
+  $('castStatus').textContent = subnets
+    ? 'Scanning ' + subnets + ' plus the default network…'
+    : 'Looking for speakers and TVs on your network… this can take a few seconds.';
+  api('/api/cast/discover', { method: 'POST', body: { subnets: subnets } })
     .then(function (data) {
+      if (data.scan_id) { castScanId = data.scan_id; pollCastScan(done); return; }
       return loadRooms().then(function () {
         var found = data && data.found != null ? data.found : state.rooms.length;
         toast(found ? ('Found ' + found + (found === 1 ? ' device.' : ' devices.'))
                     : 'No speakers or TVs found. Work through the network check below, or add one by address.', !found);
+        done();
       });
     })
-    .catch(function (err) { toast(err.message, true); $('castStatus').textContent = ''; })
-    .then(done);
+    .catch(function (err) { toast(err.message, true); $('castStatus').textContent = ''; done(); });
 });
 $('manualAddForm').addEventListener('submit', function (e) {
   e.preventDefault();

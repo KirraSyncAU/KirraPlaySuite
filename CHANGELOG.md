@@ -1,11 +1,18 @@
 # Changelog
 
-## 0.7.1 — SVG icons + JS-runtime status
+## 0.7.1 — SVG icons, JS-runtime status, KirraCast subnet scan
 
 - App icons ship as SVG (icon-play/media/cast/suite.svg) and
   index/manifest/service-worker reference them: PNG icons never
   reached the KirraNAS embedded bundle, so hub12 showed missing
-  icons for the Suite and all three apps. Shell v12.
+  icons for the Suite and all three apps.
+- KirraCast **Scan subnets**: leave blank for the default network
+  scan, or enter subnets (e.g. 192.168.11.0/24, 192.168.22.0/24) and
+  Discover also probes every address in them directly (unicast SSDP +
+  description addresses, progress %, cancel), merged and deduped with
+  the default results — speakers on another subnet/VLAN are found if
+  the server can route to them. Saved on the server; private ranges
+  only, capped at 4,096 addresses. Shell v13.
 - YouTube status now reports the JS runtime (deno/node) yt-dlp
   will use for challenge checks; KirraNAS bundle installs
   yt-dlp + deno/node + ffmpeg (Docker and native).

@@ -14,10 +14,10 @@ remain their own projects, credited, never rebranded.
 Single file, Python 3.9+ standard library only, SQLite database.
 Run:  python3 app.py --port 8771     then open http://<server-ip>:8771/
 """
-import argparse, base64, hashlib, hmac, json, mimetypes, os, re, secrets
+import argparse, base64, hashlib, hmac, ipaddress, json, mimetypes, os, re, secrets
 import shutil, socket, sqlite3, struct, subprocess, sys, threading, time
 import urllib.parse, urllib.request, xml.etree.ElementTree as ET
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = "0.7.1"
@@ -1117,6 +1117,182 @@ def ssdp_discover(timeout=3.0):
             for found in ex.map(_fetch, sorted(locations)):
                 devices.extend(found)
     return devices
+
+# --- Wide-network speaker scan (Rasel: enter subnets, or leave blank) ---
+# Blank = default SSDP multicast scan only. With subnets entered, also
+# probe every host in those subnets directly (unicast SSDP + known
+# description addresses), so speakers on another subnet/VLAN that
+# multicast cannot reach are still found, as long as this server can
+# route to them. Private (home/LAN) ranges only, capped, cancellable.
+_PRIVATE_NETS = [ipaddress.ip_network(n) for n in
+                 ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")]
+MAX_SCAN_HOSTS = 4096
+MAX_SCAN_SUBNETS = 16
+DESCRIPTION_CANDIDATES = [
+    (1400, "/xml/device_description.xml"), (49152, "/description.xml"),
+    (7676, "/description.xml"), (9197, "/dmr"), (8080, "/description.xml"),
+    (55000, "/description.xml"), (80, "/description.xml")]
+
+def parse_scan_subnets(value):
+    """Validate/normalise entered subnets -> (networks, hosts).
+    Accepts a list or text separated by commas, semicolons or lines;
+    each entry is CIDR (192.168.22.0/24) or a single address."""
+    if value is None:
+        value = ""
+    if isinstance(value, (list, tuple)):
+        parts = [str(v) for v in value]
+    else:
+        parts = re.split(r"[,;\s]+", str(value))
+    parts = [p.strip() for p in parts if p and p.strip()]
+    if len(parts) > MAX_SCAN_SUBNETS:
+        raise ValueError("Too many subnets — enter at most %d." % MAX_SCAN_SUBNETS)
+    networks, hosts, seen = [], [], set()
+    for part in parts:
+        try:
+            net = ipaddress.ip_network(part, strict=False)
+        except ValueError:
+            raise ValueError(
+                "\u201c%s\u201d is not a valid subnet. Use a form like "
+                "192.168.22.0/24 (or a single address like 192.168.22.50)." % part)
+        if not isinstance(net, ipaddress.IPv4Network) or not any(
+                net.subnet_of(priv) for priv in _PRIVATE_NETS):
+            raise ValueError(
+                "\u201c%s\u201d is not a private home-network range. "
+                "Only 192.168.x.x, 10.x.x.x and 172.16\u201331.x.x subnets "
+                "can be scanned." % part)
+        if net.prefixlen < 20:
+            raise ValueError(
+                "\u201c%s\u201d is too wide. Use /20 or narrower "
+                "(for example 192.168.22.0/24)." % part)
+        networks.append(net)
+        for host in net.hosts() if net.prefixlen < 31 else [net.network_address]:
+            if str(host) not in seen:
+                seen.add(str(host)); hosts.append(str(host))
+        if len(hosts) > MAX_SCAN_HOSTS:
+            raise ValueError(
+                "That covers more than %d addresses — narrow the subnets "
+                "and try again." % MAX_SCAN_HOSTS)
+    return networks, hosts
+
+def saved_scan_subnets():
+    return setting("cast_scan_subnets", "")
+
+def save_scan_subnets(value):
+    networks, hosts = parse_scan_subnets(value)
+    text = ", ".join(str(n) for n in networks)
+    with _db_lock, db() as c:
+        c.execute("INSERT INTO settings VALUES('cast_scan_subnets',?)"
+                  " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (text,))
+    return text, hosts
+
+def _unicast_ssdp_locations(host, timeout=0.7):
+    locations = set()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+    sock.settimeout(0.25)
+    try:
+        for st in ("urn:schemas-upnp-org:device:MediaRenderer:1",
+                   "urn:schemas-upnp-org:device:TV:1", "ssdp:all"):
+            msg = ("M-SEARCH * HTTP/1.1\r\nHOST: %s:1900\r\n"
+                   "MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: %s\r\n\r\n"
+                   % (host, st))
+            try:
+                sock.sendto(msg.encode(), (host, 1900))
+            except OSError:
+                return locations
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            try:
+                data, _ = sock.recvfrom(8192)
+            except (socket.timeout, OSError):
+                break
+            for line in data.decode("utf-8", "replace").splitlines():
+                if line.lower().startswith("location:"):
+                    locations.add(line.split(":", 1)[1].strip())
+    finally:
+        sock.close()
+    return locations
+
+def probe_host(host, timeout=0.7):
+    """Find a renderer at one address: unicast SSDP first, then the
+    usual description addresses (only where the port answers)."""
+    devices, seen = [], set()
+    urls = sorted(_unicast_ssdp_locations(host, timeout))
+    for port, path in DESCRIPTION_CANDIDATES:
+        try:
+            with socket.create_connection((host, port), timeout=0.25):
+                pass
+        except OSError:
+            continue
+        urls.append("http://%s:%d%s" % (host, port, path))
+    for url in urls:
+        if url in seen:
+            continue
+        seen.add(url)
+        try:
+            found = fetch_description(url, timeout=2)
+        except Exception:
+            continue
+        if found:
+            devices.extend(found)
+            break
+    return devices
+
+_cast_scans = {}
+_cast_scans_lock = threading.Lock()
+
+def start_cast_scan(hosts, subnets_text):
+    scan_id = secrets.token_hex(6)
+    state = {"id": scan_id, "status": "running", "subnets": subnets_text,
+             "total": len(hosts), "checked": 0, "found": 0, "percent": 0,
+             "devices": [], "error": "", "cancelled": False}
+    with _cast_scans_lock:
+        _cast_scans[scan_id] = state
+    threading.Thread(target=_run_cast_scan, args=(hosts, state),
+                     daemon=True).start()
+    return state
+
+def _run_cast_scan(hosts, state):
+    found, seen = [], set()
+    def add(devices):
+        for dev in devices:
+            key = dev.get("id") or dev.get("description_url")
+            if key in seen:
+                continue
+            seen.add(key); found.append(dev); remember_device(dev)
+        state["found"] = len(found)
+        state["devices"] = [{"name": display_name(d),
+                              "kind": d.get("kind", "speaker"),
+                              "model": d.get("model", "")} for d in found]
+    try:
+        # Default multicast scan runs alongside the wide probe; results merge.
+        multi = {}
+        def _multi():
+            try:
+                multi["devices"] = ssdp_discover()
+            except Exception:
+                multi["devices"] = []
+        t = threading.Thread(target=_multi, daemon=True); t.start()
+        with ThreadPoolExecutor(max_workers=32) as ex:
+            futures = {ex.submit(probe_host, h): h for h in hosts}
+            for fut in as_completed(futures):
+                if state["cancelled"]:
+                    for f in futures:
+                        f.cancel()
+                    break
+                state["checked"] += 1
+                state["percent"] = int(100 * state["checked"] / max(1, len(hosts)))
+                try:
+                    add(fut.result())
+                except Exception:
+                    pass
+        t.join(timeout=8)
+        if not state["cancelled"]:
+            add(multi.get("devices", []))
+        state["percent"] = 100 if not state["cancelled"] else state["percent"]
+        state["status"] = "cancelled" if state["cancelled"] else "done"
+    except Exception as exc:
+        state["status"] = "error"
+        state["error"] = "The wide scan stopped: %s" % exc
 
 def soap_call(control_url, service_type, action, args, timeout=6):
     inner = "".join("<%s>%s</%s>" % (k, _xml_escape(str(v)), k)
@@ -3262,6 +3438,21 @@ class Handler(BaseHTTPRequestHandler):
                 "rooms": rooms, "diagnostics": diagnostics,
                 "diagnostics_detail": diag,
                 "kirra_rooms": kirra_rooms_enriched(rooms)})
+        if path == "/api/cast/scan-settings":
+            text = saved_scan_subnets()
+            try:
+                _, hosts = parse_scan_subnets(text)
+            except ValueError:
+                hosts = []
+            return self.send_json({"subnets": text, "hosts": len(hosts),
+                                   "max_hosts": MAX_SCAN_HOSTS})
+        m = re.match(r"^/api/cast/discover/([\w-]+)$", path)
+        if m:
+            with _cast_scans_lock:
+                state = _cast_scans.get(m.group(1))
+            if not state:
+                return self.send_error_json(404, "Scan not found")
+            return self.send_json(state)
         m = re.match(r"^/api/cast/rooms/(.+)/queue$", path)
         if m:
             dev = get_device(urllib.parse.unquote(m.group(1)))
@@ -3895,13 +4086,45 @@ class Handler(BaseHTTPRequestHandler):
             if row["status"] in ("queued", "downloading", "converting"):
                 cancel_download(row["id"])
             return self.send_json({"ok": True})
+        if path == "/api/cast/scan-settings":
+            try:
+                text, hosts = save_scan_subnets(body.get("subnets", ""))
+            except ValueError as exc:
+                return self.send_error_json(400, str(exc))
+            audit(user["username"], "cast_scan_settings", text or "(default)")
+            return self.send_json({"ok": True, "subnets": text,
+                                   "hosts": len(hosts)})
+        m = re.match(r"^/api/cast/discover/([\w-]+)/cancel$", path)
+        if m:
+            with _cast_scans_lock:
+                state = _cast_scans.get(m.group(1))
+            if not state:
+                return self.send_error_json(404, "Scan not found")
+            state["cancelled"] = True
+            return self.send_json({"ok": True, "status": state["status"]})
         if path == "/api/cast/discover":
+            # Blank subnets = default network scan. Entered subnets are
+            # saved and scanned wide, merged with the default results.
+            try:
+                if "subnets" in body:
+                    text, hosts = save_scan_subnets(body.get("subnets", ""))
+                else:
+                    text = saved_scan_subnets()
+                    _, hosts = parse_scan_subnets(text)
+            except ValueError as exc:
+                return self.send_error_json(400, str(exc))
+            if hosts:
+                state = start_cast_scan(hosts, text)
+                audit(user["username"], "cast_discover_wide", text)
+                return self.send_json({"scan_id": state["id"],
+                                       "status": "running",
+                                       "subnets": text, "total": len(hosts)})
             found = ssdp_discover()
             for dev in found:
                 remember_device(dev)
             audit(user["username"], "cast_discover", str(len(found)))
             return self.send_json({
-                "found": len(found),
+                "found": len(found), "status": "done", "subnets": "",
                 "devices": [{"name": display_name(d),
                              "kind": d.get("kind", "speaker"),
                              "model": d.get("model", "")} for d in found]})
