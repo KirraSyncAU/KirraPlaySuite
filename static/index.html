@@ -400,9 +400,9 @@
         <p id="lastScanResult" class="muted small" role="status"></p>
         <form id="scanSettingsForm" class="manual-form">
           <label>Scan extra subnets (optional)
-            <input id="scanSubnets" placeholder="192.168.22.0/24" autocomplete="off">
+            <input id="scanSubnets" placeholder="192.168.22.0/24, 192.168.11.110, 192.168.11.100-120" autocomplete="off">
           </label>
-          <p class="muted small">Leave blank for this network only. Example for second network: 192.168.22.0/24. Separate extra subnets with commas; every address there is checked directly, so speakers and TVs on another subnet or VLAN can be found if this server can reach them. Private home-network ranges only, up to 4,096 addresses.</p>
+          <p class="muted small">Leave blank for this network only. Mix subnets, single addresses and ranges, separated with commas — examples: 192.168.22.0/24 (whole second network), 192.168.11.110 (one speaker/TV), 192.168.11.100-120 (range). every address there is checked directly, so speakers and TVs on another subnet or VLAN can be found if this server can reach them. Private home-network ranges only, up to 4,096 addresses.</p>
           <div class="row wrap">
             <button class="btn" type="submit">Save</button>
             <button class="btn btn-primary" type="button" id="scanNowBtn">Scan now</button>

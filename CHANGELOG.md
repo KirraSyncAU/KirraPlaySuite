@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.6
+- KirraCast discovery fix: SSDP now searches ZonePlayer + AVTransport explicitly (Sonos speakers often ignore MediaRenderer/ssdp:all), sends M-SEARCH on every local interface (multi-homed/Docker hosts), longer timeout, dedupe by UDN; unicast subnet probing uses same targets.
+
 ## 0.7.5 — Edit library on every surface
 - Library action labelled **Edit** (not Modify) with **Remove** beside it on Home cards, Media folders cards and the catalog header (select a library there to edit/remove it). Non-admins see a plain note instead of the buttons. Shell v17.
 - **Browse by folder** in Media folders: folder grid + breadcrumbs inside a library, search/type filter within library/folder, ▶ Play All / Shuffle folder (including subfolders).

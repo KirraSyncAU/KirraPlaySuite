@@ -61,8 +61,7 @@ class UiTest(unittest.TestCase):
 
     def test_plain_subnet_field_save_scan_saved_last(self):
         for marker in ("Scan extra subnets (optional)",
-                       "Leave blank for this network only. Example for "
-                       "second network: 192.168.22.0/24",
+                       "Leave blank for this network only",
                        'id="scanNowBtn"', ">Scan now</button>",
                        'id="lastScanResult"'):
             self.assertIn(marker, self.html)

@@ -20,7 +20,7 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.7.5"
+VERSION = "0.7.6"
 # Standalone modes (Phase 2 step 4): one codebase, four entry points.
 # KIRRAPLAY_MODE=suite (default, all three apps) | play | media | cast.
 # A single-app mode opens on that app and hides the other apps' nav;
@@ -1112,7 +1112,7 @@ AVT = "urn:schemas-upnp-org:service:AVTransport:1"
 RCS = "urn:schemas-upnp-org:service:RenderingControl:1"
 CMS = "urn:schemas-upnp-org:service:ConnectionManager:1"
 
-_TV_HINTS = ("tv", "television", "display panel", "projector", "oled",
+_TV_HINTS = ("tv", "linuxtv", "linux tv", "television", "display panel", "projector", "oled",
              "qled", "led tv", "smart tv", "android tv", "google tv",
              "fire tv", "roku tv", "bravia", "webos", "tizen", "vidaa")
 
@@ -1242,24 +1242,65 @@ def remember_device(dev, manual=False):
              dev.get("kind") or classify_device(dev.get("name"), dev.get("model")),
              dev.get("manufacturer", ""), dev.get("connection_url", "")))
 
-def ssdp_discover(timeout=3.0):
+SSDP_TARGETS = [
+    # Sonos speakers are ZonePlayers with an embedded MediaRenderer;
+    # many ignore MediaRenderer/ssdp:all searches, so ask for the
+    # ZonePlayer device and AVTransport service explicitly.
+    "urn:schemas-upnp-org:device:ZonePlayer:1",
+    "urn:schemas-upnp-org:service:AVTransport:1",
+    "urn:schemas-upnp-org:device:MediaRenderer:1",
+    "urn:schemas-upnp-org:device:MediaRenderer:2",
+    "urn:schemas-upnp-org:device:MediaRenderer:3",
+    "urn:schemas-upnp-org:device:TV:1",
+    "upnp:rootdevice", "ssdp:all"]
+
+def _local_ipv4_addresses():
+    """Every local IPv4 address, so M-SEARCH goes out each interface.
+    Multi-homed hosts (two LANs, Docker/Hyper-V bridges) otherwise
+    search only the default-route network and miss speakers."""
+    addrs = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None,
+                                       socket.AF_INET):
+            addrs.add(info[4][0])
+    except OSError:
+        pass
+    for probe in ("192.168.1.1", "10.0.0.1", "172.16.0.1", "8.8.8.8"):
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.connect((probe, 9)); addrs.add(s.getsockname()[0]); s.close()
+        except OSError:
+            pass
+    return sorted(a for a in addrs if not a.startswith("127."))
+
+def ssdp_discover(timeout=5.0):
     """M-SEARCH for media renderers; returns list of device dicts."""
-    targets = ["urn:schemas-upnp-org:device:MediaRenderer:1",
-               "urn:schemas-upnp-org:device:MediaRenderer:2",
-               "urn:schemas-upnp-org:device:MediaRenderer:3",
-               "urn:schemas-upnp-org:device:TV:1", "ssdp:all"]
     locations = set()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.settimeout(0.5)
     try:
-        for st in targets:
-            msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
-                   "MAN: \"ssdp:discover\"\r\nMX: 2\r\nST: %s\r\n\r\n" % st)
-            try:
-                sock.sendto(msg.encode(), ("239.255.255.250", 1900))
-            except OSError:
-                pass
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 4)
+    except OSError:
+        pass
+    sock.settimeout(0.5)
+    interfaces = _local_ipv4_addresses()
+    try:
+        for _burst in range(2):
+            for st in SSDP_TARGETS:
+                msg = ("M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\n"
+                       "MAN: \"ssdp:discover\"\r\nMX: 3\r\nST: %s\r\n\r\n" % st)
+                # Default interface first, then each local address.
+                for iface in [None] + interfaces:
+                    try:
+                        if iface:
+                            sock.setsockopt(socket.IPPROTO_IP,
+                                            socket.IP_MULTICAST_IF,
+                                            socket.inet_aton(iface))
+                        sock.sendto(msg.encode(), ("239.255.255.250", 1900))
+                    except OSError:
+                        pass
+            if _burst == 0:
+                time.sleep(0.4)
         deadline = time.time() + timeout
         while time.time() < deadline:
             try:
@@ -1273,16 +1314,18 @@ def ssdp_discover(timeout=3.0):
                     locations.add(line.split(":", 1)[1].strip())
     finally:
         sock.close()
-    devices = []
+    devices, seen = [], set()
     def _fetch(loc):
         try:
-            return fetch_description(loc, timeout=2)
+            return fetch_description(loc, timeout=3)
         except Exception:
             return []
     if locations:
         with ThreadPoolExecutor(max_workers=min(16, len(locations))) as ex:
             for found in ex.map(_fetch, sorted(locations)):
-                devices.extend(found)
+                for dev in found:
+                    if dev["id"] not in seen:
+                        seen.add(dev["id"]); devices.append(dev)
     return devices
 
 # --- Wide-network speaker scan (Rasel: enter subnets, or leave blank) ---
@@ -1296,9 +1339,19 @@ _PRIVATE_NETS = [ipaddress.ip_network(n) for n in
 MAX_SCAN_HOSTS = 4096
 MAX_SCAN_SUBNETS = 16
 DESCRIPTION_CANDIDATES = [
-    (1400, "/xml/device_description.xml"), (49152, "/description.xml"),
-    (7676, "/description.xml"), (9197, "/dmr"), (8080, "/description.xml"),
-    (55000, "/description.xml"), (80, "/description.xml")]
+    # Speakers first, then common TV DLNA description addresses
+    # (Samsung/LG/Sony/Panasonic/Philips/Android-TV style endpoints).
+    (1400, "/xml/device_description.xml"), (9197, "/dmr"),
+    (7676, "/description.xml"), (7676, "/smp_2_"),
+    (8080, "/description.xml"), (55000, "/nrc/ddd.xml"),
+    (55000, "/description.xml"), (52323, "/dmr.xml"),
+    (49152, "/description.xml"), (49153, "/description.xml"),
+    (49154, "/description.xml"), (8008, "/description.xml"),
+    (2870, "/description.xml"), (9000, "/description.xml"),
+    (5000, "/description.xml"), (7000, "/description.xml"),
+    (49152, "/dmr.xml"), (8080, "/dmr.xml"), (9197, "/description.xml"), (80, "/description.xml"),
+    (80, "/rootDesc.xml"), (8080, "/rootDesc.xml"),
+    (49152, "/rootDesc.xml"), (1400, "/status/zp")]
 
 def parse_scan_subnets(value):
     """Validate/normalise entered subnets -> (networks, hosts).
@@ -1315,12 +1368,42 @@ def parse_scan_subnets(value):
         raise ValueError("Too many subnets — enter at most %d." % MAX_SCAN_SUBNETS)
     networks, hosts, seen = [], [], set()
     for part in parts:
+        if "-" in part and "/" not in part:
+            # IP range: 192.168.11.100-120 or 192.168.11.100-192.168.11.120
+            lo_s, _, hi_s = part.partition("-")
+            try:
+                lo = ipaddress.IPv4Address(lo_s.strip())
+                hi_s = hi_s.strip()
+                hi = (ipaddress.IPv4Address(hi_s) if "." in hi_s else
+                      ipaddress.IPv4Address(
+                          str(lo).rsplit(".", 1)[0] + "." + hi_s))
+            except ValueError:
+                raise ValueError(
+                    "\u201c%s\u201d is not a valid range. Use a form like "
+                    "192.168.11.100-120." % part)
+            if int(hi) < int(lo):
+                raise ValueError(
+                    "\u201c%s\u201d ends before it starts." % part)
+            if not any(lo in priv and hi in priv for priv in _PRIVATE_NETS):
+                raise ValueError(
+                    "\u201c%s\u201d is not a private home-network range." % part)
+            networks.append(part)
+            for value in range(int(lo), int(hi) + 1):
+                host = str(ipaddress.IPv4Address(value))
+                if host not in seen:
+                    seen.add(host); hosts.append(host)
+            if len(hosts) > MAX_SCAN_HOSTS:
+                raise ValueError(
+                    "That covers more than %d addresses \u2014 narrow the "
+                    "scan and try again." % MAX_SCAN_HOSTS)
+            continue
         try:
             net = ipaddress.ip_network(part, strict=False)
         except ValueError:
             raise ValueError(
-                "\u201c%s\u201d is not a valid subnet. Use a form like "
-                "192.168.22.0/24 (or a single address like 192.168.22.50)." % part)
+                "\u201c%s\u201d is not valid. Use a subnet like "
+                "192.168.22.0/24, a single address like 192.168.11.110, "
+                "or a range like 192.168.11.100-120." % part)
         if not isinstance(net, ipaddress.IPv4Network) or not any(
                 net.subnet_of(priv) for priv in _PRIVATE_NETS):
             raise ValueError(
@@ -1381,8 +1464,7 @@ def _unicast_ssdp_locations(host, timeout=0.7):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     sock.settimeout(0.25)
     try:
-        for st in ("urn:schemas-upnp-org:device:MediaRenderer:1",
-                   "urn:schemas-upnp-org:device:TV:1", "ssdp:all"):
+        for st in SSDP_TARGETS:
             msg = ("M-SEARCH * HTTP/1.1\r\nHOST: %s:1900\r\n"
                    "MAN: \"ssdp:discover\"\r\nMX: 1\r\nST: %s\r\n\r\n"
                    % (host, st))
@@ -1394,7 +1476,9 @@ def _unicast_ssdp_locations(host, timeout=0.7):
         while time.time() < deadline:
             try:
                 data, _ = sock.recvfrom(8192)
-            except (socket.timeout, OSError):
+            except socket.timeout:
+                continue
+            except OSError:
                 break
             for line in data.decode("utf-8", "replace").splitlines():
                 if line.lower().startswith("location:"):
@@ -1410,7 +1494,7 @@ def probe_host(host, timeout=0.7):
     urls = sorted(_unicast_ssdp_locations(host, timeout))
     for port, path in DESCRIPTION_CANDIDATES:
         try:
-            with socket.create_connection((host, port), timeout=0.25):
+            with socket.create_connection((host, port), timeout=0.5):
                 pass
         except OSError:
             continue
@@ -1420,7 +1504,7 @@ def probe_host(host, timeout=0.7):
             continue
         seen.add(url)
         try:
-            found = fetch_description(url, timeout=2)
+            found = fetch_description(url, timeout=3)
         except Exception:
             continue
         if found:
@@ -4602,32 +4686,32 @@ class Handler(BaseHTTPRequestHandler):
         address = (body.get("address") or "").strip()
         if not address:
             return self.send_error_json(400, "Enter the speaker's address")
-        candidates = [address] if address.startswith("http") else [
-            "http://%s:1400/xml/device_description.xml" % address,
-            "http://%s/description.xml" % address,
-            "http://%s:49152/description.xml" % address,
-            "http://%s:7676/description.xml" % address,
-            "http://%s:9197/dmr" % address,
-            "http://%s:8080/description.xml" % address,
-            "http://%s:55000/description.xml" % address]
-        for url in candidates:
+        if address.startswith("http"):
             try:
-                devices = fetch_description(url)
+                devices = fetch_description(address)
             except Exception:
-                continue
-            if devices:
-                for dev in devices:
-                    remember_device(dev, manual=True)
-                return self.send_json({
-                    "found": len(devices),
-                    "rooms": [d["name"] for d in devices],
-                    "devices": [{"name": d["name"],
-                                 "kind": d.get("kind", "speaker")}
-                                for d in devices]})
+                devices = []
+        else:
+            # Probe the address like a scan of one: unicast SSDP plus
+            # every known speaker/TV description port.
+            devices = probe_host(address.split(":")[0], timeout=1.2)
+        if devices:
+            for dev in devices:
+                remember_device(dev, manual=True)
+            return self.send_json({
+                "found": len(devices),
+                "rooms": [d["name"] for d in devices],
+                "devices": [{"name": d["name"],
+                             "kind": d.get("kind", "speaker")}
+                            for d in devices]})
         return self.send_error_json(
-            404, "No speaker or TV answered at that address. Check the "
-                 "address in your router's device list, that the device "
-                 "is awake, and that it is on the same network.")
+            404, "No speaker or TV answered at %s. We checked DLNA/UPnP "
+                 "discovery and the usual speaker/TV ports (1400, 9197, "
+                 "7676, 8080, 55000, 49152 and more). Check the TV is on "
+                 "(not standby), its DLNA / media-sharing / network "
+                 "remote setting is enabled, and it is on the same "
+                 "network as this server. Some TVs only answer while "
+                 "their media app or screen-sharing is open." % address)
 
     def api_cast_action(self, user, device_id, action, body):
         dev = get_device(device_id)
