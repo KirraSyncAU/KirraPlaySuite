@@ -162,3 +162,20 @@ with the new version.
 Concept, idea, product vision and project management — **Rasel Mahmud**
 (founder, KirraSyncAU). Developers Ashi and Arizrah, on his team.
 Copyright contact: **KirraSyncAU@gmail.com**. MIT licence.
+
+
+## File Browser preview embed (contract for KirraNAS portal)
+
+For audio/video files, KirraNAS File Browser preview should embed KirraPlay:
+
+- URL: `https://<host>:8482/?embed=1&path=<url-encoded absolute path>`
+  (standalone: `http://<host>:8771/?embed=1&path=...`), in an iframe or
+  floating window. The user must already be signed in (Gatekeeper SSO or
+  app login); KirraPlay waits for the session, then opens the file.
+- KirraPlay calls `POST /api/embed/open {path}` (authenticated), which
+  validates audio/video extension + file exists and returns
+  `{title, media_type, url}` where `url` is a 1-hour token stream
+  (`/embed-stream/<token>`, HTTP Range supported).
+- Player gives prev/next/pause/seek/speed/fullscreen; autoplay-next applies
+  to the queue. Non-media files get a plain 400 — portal should only offer
+  preview for audio/video extensions.

@@ -49,13 +49,23 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(parsed, {"title": "Song", "artist": "Singer",
                                   "album": "Alb",
                                   "art_url": "http://x/a.jpg"})
-        # Video to a speaker is refused plainly; to a TV it is attempted
-        # (here: fails only at the network step, not the honesty check).
-        with self.assertRaises(ValueError):
-            app.cast_play({"id": "s", "kind": "speaker",
-                           "avtransport_url": "http://127.0.0.1:9/x"},
-                          {"id": 1, "media_type": "video"},
-                          "http://127.0.0.1", 1)
+        # Video to a speaker becomes audio-only cast (a=1 stream).
+        calls = []
+        import tempfile as _tf; app.DB_PATH = os.path.join(_tf.mkdtemp(), 't.db'); app.init_db()
+        orig, orig_url, orig_sign = app.soap_call, app.stream_url, app.sign_stream
+        app.sign_stream = lambda i, t=False: (9999999999, 'sig')
+        app.soap_call = lambda u, svc, a, args: calls.append((a, args))
+        app.stream_url = lambda b, i, t=False, audio_only=False: b + '/stream/%s?a=1' % i if audio_only else b + '/stream/%s' % i
+        try:
+            uri = app.cast_play({"id": "s", "kind": "speaker",
+                                 "avtransport_url": "http://x"},
+                                {"id": 1, "media_type": "video",
+                                 "title": "Clip", "duration": 5},
+                                "http://127.0.0.1", 1)
+        finally:
+            app.soap_call = orig
+            app.stream_url, app.sign_stream = orig_url, orig_sign
+        self.assertIn("a=1", uri)
 
 
 class Client:
@@ -175,15 +185,16 @@ class CastTest(unittest.TestCase):
         self.assertEqual((diag["online"], diag["tvs"]), (2, 1))
         self.assertTrue(any("VLAN" in h for h in diag["hints"]))
 
-    def test_02_video_to_tv_audio_to_speaker_refusal(self):
+    def test_02_video_to_tv_and_audio_only_to_speaker(self):
         c = self.client
         tv = urllib.request.quote(self.tv_id, safe="")
         spk = urllib.request.quote(self.spk_id, safe="")
-        # Video to speaker: plain refusal, 400.
+        # Video to speaker: audio-only cast (extracted audio track).
         status, data = c.call("POST", "/api/cast/rooms/%s/play" % spk,
                               {"track_id": self.video["id"]})
-        self.assertEqual(status, 400)
-        self.assertIn("audio only", data["error"])
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["room"]["state"], "playing")
+        c.call("POST", "/api/cast/rooms/%s/stop" % spk, {})
         # Video to TV: plays, rich now-playing.
         status, data = c.call("POST", "/api/cast/rooms/%s/play" % tv,
                               {"track_ids": [self.video["id"],

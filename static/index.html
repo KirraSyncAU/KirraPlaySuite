@@ -155,7 +155,7 @@
           </label>
           <button id="fullscreenBtn" class="btn" type="button" hidden>⛶ Full screen</button>
         </div>
-        <p id="castHonestNote" class="muted small" hidden>Speakers play audio only — video stays on this screen. “Play on…” works for music tracks.</p>
+        <p id="castHonestNote" class="muted small" hidden>Speakers play audio: video sent to a speaker plays just its audio track. TVs get full video.</p>
         <div class="volume-row">
           <button id="muteBtn" class="icon-btn" type="button" aria-label="Mute (M)">🔊</button>
           <input id="volumeBar" type="range" min="0" max="100" value="90" aria-label="Volume">
@@ -254,6 +254,7 @@
         <button type="button" class="btn btn-toggle is-on" data-media-tab="home">Home</button>
         <button type="button" class="btn btn-toggle" data-media-tab="movies">Movies</button>
         <button type="button" class="btn btn-toggle" data-media-tab="shows">Shows</button>
+        <button type="button" class="btn btn-toggle" data-media-tab="music_videos">Music Videos</button>
         <button type="button" class="btn btn-toggle" data-media-tab="albums">Music · Albums</button>
         <button type="button" class="btn btn-toggle" data-media-tab="artists">Music · Artists</button>
         <button type="button" class="btn btn-toggle" data-media-tab="search">Search</button>
@@ -276,13 +277,18 @@
             <label class="grow">Search this section <input id="catalogSearch" type="search" placeholder="Title, artist, album, show…"></label>
             <label>Show <select id="catalogOnly">
               <option value="">Everything</option><option value="unplayed">Not watched / played</option>
-              <option value="favorites">Favourites only</option></select></label>
+              <option value="favorites">Favourites only</option><option value="watched">Watched / played</option></select></label>
             <label>Sort <select id="catalogSort">
               <option value="title">Title A–Z</option><option value="recent">Recently added</option>
-              <option value="year">Year, newest first</option><option value="artist">Artist</option></select></label>
+              <option value="year">Year, newest first</option><option value="artist">Artist</option>
+              <option value="title_desc">Title Z–A</option><option value="duration">Duration, longest</option>
+              <option value="duration_asc">Duration, shortest</option><option value="rating">Most played / favourite</option>
+              <option value="favorite">Favourites first</option></select></label>
             <label>Library <select id="catalogLibrary"><option value="">All libraries</option></select></label>
           </div>
-          <p id="catalogTotal" class="muted"></p>
+          <div class="row wrap"><p id="catalogTotal" class="muted grow"></p>
+            <button type="button" class="btn btn-primary" id="catalogPlayAll">▶ Play all</button>
+            <button type="button" class="btn" id="catalogShuffleAll">⇄ Shuffle all</button></div>
           <div id="catalogGrid" class="poster-grid"><p class="muted">Loading…</p></div>
         </div>
       </div>
@@ -352,7 +358,8 @@
             <button class="btn" type="submit">Rename</button>
           </form>
           <div class="row wrap">
-            <button id="playPlaylistBtn" class="btn btn-primary" type="button">▶ Play playlist</button>
+            <button id="playPlaylistBtn" class="btn btn-primary" type="button">▶ Play all</button>
+            <button id="shufflePlaylistBtn" class="btn" type="button">⇄ Shuffle all</button>
             <a id="exportPlaylistBtn" class="btn" href="#" download>Export .m3u</a>
             <button id="castPlaylistBtn" class="btn" type="button">Play on…</button>
             <button id="deletePlaylistBtn" class="btn btn-danger" type="button">Delete playlist</button>
@@ -500,7 +507,7 @@
     <label>This folder mostly holds
       <select id="folderKindInput">
         <option value="mixed">Mixed media</option><option value="music">Music</option>
-        <option value="movies">Movies</option><option value="shows">TV shows</option>
+        <option value="movies">Movies</option><option value="shows">TV shows</option><option value="music_videos">Music videos</option>
       </select></label>
     <div id="folderList" class="folder-list"><p class="muted">Loading folders…</p></div>
   </div>
@@ -530,5 +537,13 @@
 </div>
 
 <script src="app.js"></script>
+<div id="miniPlayer" class="mini-player" hidden>
+  <div class="track-main"><div id="miniTitle" class="track-title">Nothing playing</div>
+  <div id="miniArtist" class="track-sub"></div></div>
+  <button id="miniPrev" class="icon-btn" type="button" aria-label="Previous">⏮</button>
+  <button id="miniPlayPause" class="icon-btn" type="button" aria-label="Play or pause">▶</button>
+  <button id="miniNext" class="icon-btn" type="button" aria-label="Next">⏭</button>
+  <button id="miniOpen" class="btn small-btn" type="button">Open player</button>
+</div>
 </body>
 </html>

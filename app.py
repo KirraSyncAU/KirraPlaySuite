@@ -20,7 +20,7 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.7.3"
+VERSION = "0.7.4"
 # Standalone modes (Phase 2 step 4): one codebase, four entry points.
 # KIRRAPLAY_MODE=suite (default, all three apps) | play | media | cast.
 # A single-app mode opens on that app and hides the other apps' nav;
@@ -698,7 +698,13 @@ def find_folder_art(media_path):
     return ""
 
 # --------------------------------------------------------------- libraries
-LIBRARY_KINDS = ("mixed", "music", "movies", "shows")
+class _Desc:
+    """Reverse-order wrapper for descending string sort."""
+    def __init__(self, v): self.v = v
+    def __lt__(self, o): return self.v > o.v
+    def __eq__(self, o): return self.v == o.v
+
+LIBRARY_KINDS = ("mixed", "music", "movies", "shows", "music_videos")
 
 def _cleanup_track_rows(c, track_ids):
     """Drop indexed state for tracks being un-indexed. Files on disk are
@@ -960,10 +966,11 @@ def sign_stream(track_id, transcode=False, ttl=STREAM_TTL):
                    hashlib.sha256).hexdigest()
     return exp, sig
 
-def stream_url(base, track_id, transcode=False):
-    exp, sig = sign_stream(track_id, transcode)
-    return "%s/stream/%s?exp=%s&sig=%s%s" % (
-        base.rstrip("/"), track_id, exp, sig, "&t=1" if transcode else "")
+def stream_url(base, track_id, transcode=False, audio_only=False):
+    exp, sig = sign_stream(track_id, transcode or audio_only)
+    return "%s/stream/%s?exp=%s&sig=%s%s%s" % (
+        base.rstrip("/"), track_id, exp, sig,
+        "&t=1" if transcode else "", "&a=1" if audio_only else "")
 
 def verify_stream(track_id, exp, sig, transcode):
     try:
@@ -1767,13 +1774,18 @@ def cast_play(dev, track, base_url, user_id):
     Speakers are audio-only: video to a speaker is refused plainly.
     TVs (DLNA renderers advertising video) get video + audio."""
     video = (track.get("media_type") or "audio") == "video"
-    if video and not device_supports_video(dev):
+    audio_only = video and not device_supports_video(dev)
+    if audio_only and not ffmpeg_path():
         raise ValueError(
-            "Speakers play audio only — video needs a TV. Pick a TV in "
-            "the list, or play the video in KirraPlay on this screen.")
+            "Speakers play audio only, and FFmpeg is needed on the server "
+            "to extract this video's audio track. Pick a TV, or install "
+            "FFmpeg and try again.")
     transcode = needs_transcode(track) and bool(ffmpeg_path())
-    uri = stream_url(base_url, track["id"], transcode)
-    if transcode:
+    uri = stream_url(base_url, track["id"], transcode and not audio_only,
+                     audio_only=audio_only)
+    if audio_only:
+        mime = "audio/mpeg"
+    elif transcode:
         mime = "video/mp4" if video else "audio/mpeg"
     else:
         mime = MIME.get(track.get("format"),
@@ -2179,6 +2191,7 @@ def youtube_info(raw_url):
 # FFmpeg into fragmented MP4 (seeking restarts the stream at an offset).
 # Embed remains only as an explicit fallback in the UI.
 _yt_streams = {}
+_embed_files = {}  # token -> {path, expires} File Browser preview
 _yt_streams_lock = threading.Lock()
 YT_STREAM_TTL = 2 * 3600
 
@@ -3028,6 +3041,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path.startswith("/stream/"):
                 return self.handle_stream(path, qs)
+            if path.startswith("/embed-stream/"):
+                return self.handle_embed_stream(path)
             if path.startswith("/yt-stream/"):
                 return self.handle_yt_stream(path, qs)
             if self.jf_route(path, qs, "GET"):
@@ -3235,19 +3250,67 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+    def stream_audio_only(self, track):
+        """FFmpeg-extracted audio track of a video, for speakers."""
+        if not ffmpeg_path():
+            return self.send_error_json(
+                502, "FFmpeg is needed on the server to extract audio.")
+        cmd = [ffmpeg_path(), "-v", "error", "-i", track["path"],
+               "-vn", "-codec:a", "libmp3lame", "-b:a", "192k",
+               "-f", "mp3", "pipe:1"]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL)
+        try:
+            first = proc.stdout.read(65536)
+            if not first:
+                return self.send_error_json(
+                    502, "This video has no audio track to play on a speaker.")
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"%X\r\n%s\r\n" % (len(first), first))
+            while True:
+                chunk = proc.stdout.read(65536)
+                if not chunk:
+                    break
+                self.wfile.write(b"%X\r\n%s\r\n" % (len(chunk), chunk))
+            self.wfile.write(b"0\r\n\r\n")
+        finally:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    def handle_embed_stream(self, path):
+        token = path.rsplit("/", 1)[1]
+        entry = _embed_files.get(token) or {}
+        if not entry or entry.get("expires", 0) < int(time.time()):
+            return self.send_error_json(
+                404, "This preview link has expired — reopen the file.")
+        if not os.path.isfile(entry["path"]):
+            return self.send_error_json(404, "That file is no longer there")
+        return self.stream_file({"path": entry["path"],
+                                 "format": os.path.splitext(
+                                     entry["path"])[1].lower()})
+
     def handle_stream(self, path, qs):
         try:
             track_id = int(path.rsplit("/", 1)[1])
         except ValueError:
             return self.send_error_json(404, "Not found")
         transcode = qs.get("t", ["0"])[0] == "1"
+        audio_only = qs.get("a", ["0"])[0] == "1"
         if not verify_stream(track_id, qs.get("exp", [""])[0],
-                             qs.get("sig", [""])[0], transcode):
+                             qs.get("sig", [""])[0],
+                             transcode or audio_only):
             return self.send_error_json(403, "This play link has expired — "
                                         "press play again to get a fresh one")
         track = get_track(track_id)
         if not track or not os.path.isfile(track["path"]):
             return self.send_error_json(404, "That file is no longer there")
+        if audio_only:
+            return self.stream_audio_only(track)
         if transcode and (track.get("media_type") or "audio") == "video":
             state = transcode_state(track)
             if state["ready"]:
@@ -3762,6 +3825,10 @@ class Handler(BaseHTTPRequestHandler):
             shows = c.execute(
                 "SELECT COUNT(DISTINCT show) FROM tracks WHERE media_type='video'"
                 " AND COALESCE(show,'')<>''").fetchone()[0]
+            music_videos = c.execute(
+                "SELECT COUNT(*) FROM tracks WHERE media_type='video'"
+                " AND EXISTS (SELECT 1 FROM libraries l WHERE l.id=tracks.library_id"
+                " AND l.kind='music_videos')").fetchone()[0]
             albums = c.execute(
                 "SELECT COUNT(DISTINCT album) FROM tracks"
                 " WHERE COALESCE(media_type,'audio')='audio' AND album<>''").fetchone()[0]
@@ -3773,7 +3840,7 @@ class Handler(BaseHTTPRequestHandler):
             "continue_listening": self._continue_rows(user, "audio"),
             "recently_added": [track_dict(r, states.get(r["id"])) for r in recent],
             "favorites": [track_dict(r, states.get(r["id"])) for r in favs],
-            "counts": {"movies": movies, "shows": shows, "albums": albums,
+            "counts": {"movies": movies, "shows": shows, "music_videos": music_videos, "albums": albums,
                        "artists": artists, "songs": counts.get("audio", 0),
                        "videos": counts.get("video", 0)}})
 
@@ -3793,10 +3860,13 @@ class Handler(BaseHTTPRequestHandler):
             args += ["%" + q + "%"] * 5
         clause = (" AND " + " AND ".join(where)) if where else ""
         with db() as c:
-            if kind == "movies":
+            if kind in ("movies", "music_videos"):
+                mv = ("EXISTS (SELECT 1 FROM libraries l WHERE l.id=tracks.library_id"
+                      " AND l.kind='music_videos')")
+                cond = mv if kind == "music_videos" else "NOT " + mv
                 rows = c.execute(
                     "SELECT * FROM tracks WHERE media_type='video'"
-                    " AND COALESCE(show,'')=''" + clause, args).fetchall()
+                    " AND COALESCE(show,'')='' AND " + cond + clause, args).fetchall()
                 items = [track_dict(r, states.get(r["id"])) for r in rows]
             elif kind == "shows":
                 rows = c.execute(
@@ -3821,6 +3891,8 @@ class Handler(BaseHTTPRequestHandler):
                     g["unplayed_count"] = sum(1 for e in g["episodes"]
                                               if not e["played"])
                     g["favorite"] = any(e["favorite"] for e in g["episodes"])
+                    g["duration"] = sum(e.get("duration") or 0 for e in g["episodes"])
+                    g["play_count"] = sum(e.get("play_count") or 0 for e in g["episodes"])
                     g["played"] = g["unplayed_count"] == 0
                     g["first_unplayed_id"] = next(
                         (e["id"] for e in g["episodes"] if not e["played"]),
@@ -3858,14 +3930,18 @@ class Handler(BaseHTTPRequestHandler):
                 for g in grouped.values():
                     g["track_count"] = len(g["tracks"])
                     g["favorite"] = any(t["favorite"] for t in g["tracks"])
+                    g["duration"] = sum(t.get("duration") or 0 for t in g["tracks"])
+                    g["play_count"] = sum(t.get("play_count") or 0 for t in g["tracks"])
                     g["played"] = all(t["played"] for t in g["tracks"])
                     items.append(g)
             else:
                 return self.send_error_json(400, "Unknown library section")
         if only == "favorites":
             items = [i for i in items if i.get("favorite")]
-        elif only == "unplayed":
+        elif only in ("unplayed", "unwatched"):
             items = [i for i in items if not i.get("played")]
+        elif only in ("played", "watched"):
+            items = [i for i in items if i.get("played")]
         keyfns = {
             "title": lambda i: (i.get("title") or i.get("name") or "").lower(),
             "year": lambda i: (-(i.get("year") or 0),
@@ -3873,6 +3949,16 @@ class Handler(BaseHTTPRequestHandler):
             "recent": lambda i: -(i.get("added_at") or 0),
             "artist": lambda i: ((i.get("artist") or i.get("name") or "").lower(),
                                  (i.get("title") or i.get("name") or "").lower()),
+            "duration": lambda i: (-(i.get("duration") or 0),
+                                   (i.get("title") or i.get("name") or "").lower()),
+            "duration_asc": lambda i: ((i.get("duration") or 0),
+                                       (i.get("title") or i.get("name") or "").lower()),
+            "rating": lambda i: (-(1 if i.get("favorite") else 0),
+                                 -(i.get("play_count") or 0),
+                                 (i.get("title") or i.get("name") or "").lower()),
+            "favorite": lambda i: (-(1 if i.get("favorite") else 0),
+                                   (i.get("title") or i.get("name") or "").lower()),
+            "title_desc": lambda i: _Desc((i.get("title") or i.get("name") or "").lower()),
         }
         items.sort(key=keyfns.get(sort, keyfns["title"]))
         return self.send_json({"kind": kind, "items": items, "total": len(items)})
@@ -3881,14 +3967,14 @@ class Handler(BaseHTTPRequestHandler):
         kind = qs.get("kind", [""])[0]
         states = user_states(user["id"])
         with db() as c:
-            if kind == "movie":
+            if kind in ("movie", "music_video"):
                 tid = qs.get("id", [""])[0]
                 row = c.execute("SELECT * FROM tracks WHERE id=?",
                                 (tid,)).fetchone() if tid.isdigit() else None
                 if not row:
                     return self.send_error_json(404, "Movie not found")
                 item = track_dict(row, states.get(row["id"]))
-                return self.send_json({"kind": "movie", "item": item,
+                return self.send_json({"kind": kind, "item": item,
                                        "tracks": [item]})
             if kind == "show":
                 name = qs.get("name", [""])[0]
@@ -4084,12 +4170,30 @@ class Handler(BaseHTTPRequestHandler):
             if (track.get("media_type") or "audio") != "video":
                 return self.send_error_json(400, "Only video needs conversion")
             return self.send_json(start_transcode(track))
+        if path == "/api/embed/open":
+            user = self.require_user()
+            if not user:
+                return
+            fpath = os.path.normpath(body.get("path") or "")
+            ext = os.path.splitext(fpath)[1].lower()
+            if ext not in AUDIO_EXTS and ext not in VIDEO_EXTS:
+                return self.send_error_json(
+                    400, "KirraPlay preview is for audio and video files.")
+            if not os.path.isfile(fpath):
+                return self.send_error_json(404, "That file is no longer there")
+            token = secrets.token_urlsafe(24)
+            _embed_files[token] = {"path": fpath,
+                                   "expires": int(time.time()) + 3600}
+            return self.send_json({
+                "title": os.path.splitext(os.path.basename(fpath))[0],
+                "media_type": "video" if ext in VIDEO_EXTS else "audio",
+                "url": "/embed-stream/" + token})
         if path == "/api/libraries":
             if not self.require_admin():
                 return
             name = (body.get("name") or "").strip() or "Music"
             kind = body.get("kind") if body.get("kind") in (
-                "mixed", "music", "movies", "shows") else "mixed"
+                "mixed", "music", "movies", "shows", "music_videos") else "mixed"
             lib_path = os.path.normpath(body.get("path") or "")
             if not os.path.isdir(lib_path):
                 return self.send_error_json(

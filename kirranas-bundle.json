@@ -121,7 +121,7 @@
     "ipHostAutoRepair": "On NAS address change, update portal links, OIDC redirect URI and KIRRAPLAY_PUBLIC_URL to the new host/IP, then restart or signal the service.",
     "manualAddByAddress": true
   },
-  "notes": "Phase 2 complete (v0.7.3): video, library GUI, TV casting, standalone modes. Real Sonos cast + KirraNAS SSO verified on Rasel's network 26 Dec 2026; grouping sync across two speakers still pending.",
+  "notes": "Phase 2 complete (v0.7.4): video, library GUI, TV casting, standalone modes. Real Sonos cast + KirraNAS SSO verified on Rasel's network 26 Dec 2026; grouping sync across two speakers still pending.",
   "port": 8772,
   "publisher": "KirraSyncAU",
   "requirements": {
@@ -142,5 +142,5 @@
     "protocol": "OIDC"
   },
   "tagline": "Your music, played anywhere in the house \u2014 player, library and casting in one bundle.",
-  "version": "0.7.3"
+  "version": "0.7.4"
 }

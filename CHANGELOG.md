@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.4 — Music Videos, Play/Shuffle All, sorts, audio-only cast, mini player
+- KirraMedia Music Videos tab/library kind (poster wall, detail, home count; clips excluded from Movies).
+- Play all / Shuffle all on Movies/Shows/Music Videos/Albums/Artists catalogs, detail pages and playlists.
+- Sort title A-Z/Z-A, year, recently added, duration, most-played/favourite, favourites first; watched/unwatched filter.
+- Play on… from cards, detail, queue rows, playlists, music videos; video to speaker = "Play audio on speaker" (FFmpeg audio extraction stream), video to TV full; rooms as targets; cast now-playing prev/next/pause.
+- Autoplay next fixed for audio+video; mini player with prev/play-pause/next everywhere.
+- File Browser preview embed contract (?embed=1&path=..., POST /api/embed/open) documented in docs/KIRRANAS-BUNDLE.md.
+
 ## 0.7.3 — KirraCast TV scan, 3-dot menus, plain subnet scan
 
 - Explicit **Scan for speakers**, **Scan for TVs** and combined scan;

@@ -87,13 +87,25 @@ class ParseUnitTest(unittest.TestCase):
         self.assertIn("00:00:01.000", app.srt_to_vtt(
             "1\n00:00:01,000 --> 00:00:02,000\nHi\n"))
 
-    def test_cast_refuses_video_honestly(self):
+    def test_cast_video_to_speaker_is_audio_only(self):
         import app
-        with self.assertRaises(ValueError) as ctx:
-            app.cast_play({"id": "x", "avtransport_url": "http://x"},
-                          {"id": 1, "media_type": "video"},
-                          "http://127.0.0.1", 1)
-        self.assertIn("audio only", str(ctx.exception))
+        calls = []
+        import tempfile as _tf; app.DB_PATH = os.path.join(_tf.mkdtemp(), 't.db'); app.init_db()
+        orig, orig_url, orig_sign = app.soap_call, app.stream_url, app.sign_stream
+        app.sign_stream = lambda i, t=False: (9999999999, 'sig')
+        app.soap_call = lambda url, svc, action, args: calls.append((action, args))
+        app.stream_url = lambda b, i, t=False, audio_only=False: b + '/stream/%s?a=1' % i if audio_only else b + '/stream/%s' % i
+        try:
+            uri = app.cast_play({"id": "x", "kind": "speaker",
+                                 "avtransport_url": "http://x"},
+                                {"id": 1, "media_type": "video",
+                                 "title": "Clip", "duration": 10},
+                                "http://127.0.0.1", 1)
+        finally:
+            app.soap_call = orig
+            app.stream_url, app.sign_stream = orig_url, orig_sign
+        self.assertIn("a=1", uri)
+        self.assertIn("audio/mpeg", calls[0][1]["CurrentURIMetaData"])
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg needed for sample video")

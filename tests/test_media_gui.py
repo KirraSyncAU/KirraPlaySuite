@@ -164,7 +164,7 @@ class MediaGuiTest(unittest.TestCase):
                          ["Opening"])
         self.assertEqual(len(home["recently_added"]), 5)
         self.assertEqual(home["counts"],
-                         {"movies": 1, "shows": 1, "albums": 1, "artists": 1,
+                         {"movies": 1, "shows": 1, "music_videos": 0, "albums": 1, "artists": 1,
                           "songs": 2, "videos": 3})
 
     def test_03_catalog_walls_sort_filter(self):
