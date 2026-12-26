@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.1 — SVG icons + JS-runtime status
+
+- App icons ship as SVG (icon-play/media/cast/suite.svg) and
+  index/manifest/service-worker reference them: PNG icons never
+  reached the KirraNAS embedded bundle, so hub12 showed missing
+  icons for the Suite and all three apps. Shell v12.
+- YouTube status now reports the JS runtime (deno/node) yt-dlp
+  will use for challenge checks; KirraNAS bundle installs
+  yt-dlp + deno/node + ffmpeg (Docker and native).
+
 ## 0.7.0 — Jellyfin-compatible API layer for KirraMedia
 
 - Media-client apps that speak the Jellyfin client API can sign in

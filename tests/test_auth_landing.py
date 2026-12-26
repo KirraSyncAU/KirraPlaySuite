@@ -89,7 +89,7 @@ class LiveUnauthenticatedTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertIn("[hidden]{display:none!important}", css)
         code, sw = self.get("/sw.js")
-        self.assertIn("kirraplay-suite-shell-v11", sw)
+        self.assertIn("kirraplay-suite-shell-v12", sw)
 
 
 if __name__ == "__main__":

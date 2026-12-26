@@ -7,8 +7,8 @@
 <meta name="description" content="Your music, your speakers, no subscription. KirraPlay player, KirraMedia library and KirraCast rooms in one bundle.">
 <meta name="theme-color" content="#0f766e">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icon-suite-192.png" type="image/png">
-<link rel="apple-touch-icon" href="icon-suite-192.png">
+<link rel="icon" href="icon-suite.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-suite.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -18,13 +18,13 @@
 <header class="topbar">
   <button id="menuBtn" class="icon-btn menu-btn" type="button" aria-label="Open menu" aria-expanded="false">☰</button>
   <a class="brand" href="#" id="brandLink">
-    <img src="icon-suite-192.png" alt="" width="38" height="38">
+    <img src="icon-suite.svg" alt="" width="38" height="38">
     <span><strong id="brandName">KirraPlay Suite</strong><small>Your music · no subscription</small></span>
   </a>
   <nav class="top-nav" id="topNav" aria-label="Apps">
-    <button type="button" class="nav-btn is-active" data-area="play"><img src="icon-play-192.png" alt="" width="24" height="24"> KirraPlay</button>
-    <button type="button" class="nav-btn" data-area="media"><img src="icon-media-192.png" alt="" width="24" height="24"> KirraMedia</button>
-    <button type="button" class="nav-btn" data-area="cast"><img src="icon-cast-192.png" alt="" width="24" height="24"> KirraCast</button>
+    <button type="button" class="nav-btn is-active" data-area="play"><img src="icon-play.svg" alt="" width="24" height="24"> KirraPlay</button>
+    <button type="button" class="nav-btn" data-area="media"><img src="icon-media.svg" alt="" width="24" height="24"> KirraMedia</button>
+    <button type="button" class="nav-btn" data-area="cast"><img src="icon-cast.svg" alt="" width="24" height="24"> KirraCast</button>
     <button type="button" class="nav-btn" data-area="help"><span class="help-mark" aria-hidden="true">?</span> Help</button>
   </nav>
   <div class="top-actions">
@@ -38,13 +38,13 @@
 <div id="navBackdrop" class="nav-backdrop" hidden></div>
 <aside id="sideNav" class="side-nav" aria-label="Menu" hidden>
   <div class="side-nav-head">
-    <span class="brand"><img src="icon-suite-192.png" alt="" width="34" height="34"><strong>KirraPlay Suite</strong></span>
+    <span class="brand"><img src="icon-suite.svg" alt="" width="34" height="34"><strong>KirraPlay Suite</strong></span>
     <button id="navClose" class="icon-btn" type="button" aria-label="Minimise menu">‹</button>
   </div>
   <nav class="side-nav-list">
-    <button type="button" class="side-btn is-active" data-area="play"><img src="icon-play-192.png" alt="" width="30" height="30"><span><strong>KirraPlay</strong><small>Player &amp; queue</small></span></button>
-    <button type="button" class="side-btn" data-area="media"><img src="icon-media-192.png" alt="" width="30" height="30"><span><strong>KirraMedia</strong><small>Library &amp; playlists</small></span></button>
-    <button type="button" class="side-btn" data-area="cast"><img src="icon-cast-192.png" alt="" width="30" height="30"><span><strong>KirraCast</strong><small>Speakers &amp; rooms</small></span></button>
+    <button type="button" class="side-btn is-active" data-area="play"><img src="icon-play.svg" alt="" width="30" height="30"><span><strong>KirraPlay</strong><small>Player &amp; queue</small></span></button>
+    <button type="button" class="side-btn" data-area="media"><img src="icon-media.svg" alt="" width="30" height="30"><span><strong>KirraMedia</strong><small>Library &amp; playlists</small></span></button>
+    <button type="button" class="side-btn" data-area="cast"><img src="icon-cast.svg" alt="" width="30" height="30"><span><strong>KirraCast</strong><small>Speakers &amp; rooms</small></span></button>
     <button type="button" class="side-btn" data-area="help"><span class="help-mark big" aria-hidden="true">?</span><span><strong>Help</strong><small>Guides &amp; shortcuts</small></span></button>
   </nav>
   <p class="side-note">Concept, idea, product vision and project management — Rasel Mahmud (founder, KirraSyncAU). Developers Ashi and Arizrah.</p>
@@ -55,7 +55,7 @@
 
   <!-- First-run wizard -->
   <section id="wizardView" class="card auth-card" hidden>
-    <img class="auth-icon" src="icon-suite-192.png" alt="" width="72" height="72">
+    <img class="auth-icon" src="icon-suite.svg" alt="" width="72" height="72">
     <div id="wizStep1">
       <h1>Welcome to KirraPlay Suite</h1>
       <p>Three apps in one bundle: <strong>KirraPlay</strong> plays music here, <strong>KirraMedia</strong> holds your library and playlists, and <strong>KirraCast</strong> plays to speakers around your home.</p>
@@ -93,7 +93,7 @@
 
   <!-- Login -->
   <section id="loginView" class="card auth-card" hidden>
-    <img class="auth-icon" src="icon-suite-192.png" alt="" width="72" height="72">
+    <img class="auth-icon" src="icon-suite.svg" alt="" width="72" height="72">
     <h1>Sign in to KirraPlay Suite</h1>
     <p class="muted">KirraPlay · KirraMedia · KirraCast — your music, no subscription.</p>
     <p id="landingMessage" class="error-text" role="alert"></p>
@@ -115,7 +115,7 @@
   <div id="appView" hidden>
     <!-- KirraPlay -->
     <section id="area-play" class="area">
-      <div class="area-head"><img src="icon-play-192.png" alt="" width="44" height="44"><div><h1>KirraPlay</h1><p>Play music and video right here, from your library, a file, or an open stream.</p></div></div>
+      <div class="area-head"><img src="icon-play.svg" alt="" width="44" height="44"><div><h1>KirraPlay</h1><p>Play music and video right here, from your library, a file, or an open stream.</p></div></div>
 
       <div class="card player-card">
         <p class="now-label">Now playing</p>
@@ -248,7 +248,7 @@
 
     <!-- KirraMedia -->
     <section id="area-media" class="area" hidden>
-      <div class="area-head"><img src="icon-media-192.png" alt="" width="44" height="44"><div class="grow"><h1>KirraMedia</h1><p>Your movies, shows and music — posters and details from your own files, no online lookup needed.</p></div><button id="addLibraryBtnTop" class="btn btn-primary" type="button">＋ Add library</button></div>
+      <div class="area-head"><img src="icon-media.svg" alt="" width="44" height="44"><div class="grow"><h1>KirraMedia</h1><p>Your movies, shows and music — posters and details from your own files, no online lookup needed.</p></div><button id="addLibraryBtnTop" class="btn btn-primary" type="button">＋ Add library</button></div>
 
       <div class="media-tabs" role="tablist" aria-label="KirraMedia sections">
         <button type="button" class="btn btn-toggle is-on" data-media-tab="home">Home</button>
@@ -365,7 +365,7 @@
 
     <!-- KirraCast -->
     <section id="area-cast" class="area" hidden>
-      <div class="area-head"><img src="icon-cast-192.png" alt="" width="44" height="44"><div><h1>KirraCast</h1><p>Play music to speakers, and music or video to TVs, on your home network.</p></div></div>
+      <div class="area-head"><img src="icon-cast.svg" alt="" width="44" height="44"><div><h1>KirraCast</h1><p>Play music to speakers, and music or video to TVs, on your home network.</p></div></div>
       <div class="card">
         <div class="row wrap">
           <button id="discoverBtn" class="btn btn-primary" type="button">Discover speakers &amp; TVs</button>

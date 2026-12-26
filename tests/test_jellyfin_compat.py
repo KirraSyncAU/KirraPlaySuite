@@ -81,7 +81,7 @@ class JellyfinCompatTest(unittest.TestCase):
     def test_client_flow(self):
         info = self.raw("GET", "/System/Info/Public")
         self.assertEqual(info["ServerName"], "KirraMedia")
-        self.assertEqual(info["Version"], "0.7.0")
+        self.assertEqual(info["Version"], "0.7.1")
         self.assertTrue(info["Id"])
         # unauthenticated items rejected
         with self.assertRaises(urllib.error.HTTPError) as ctx:
