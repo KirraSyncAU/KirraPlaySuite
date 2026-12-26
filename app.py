@@ -20,7 +20,7 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.7.2"
+VERSION = "0.7.3"
 # Standalone modes (Phase 2 step 4): one codebase, four entry points.
 # KIRRAPLAY_MODE=suite (default, all three apps) | play | media | cast.
 # A single-app mode opens on that app and hides the other apps' nav;
@@ -1282,6 +1282,30 @@ def save_scan_subnets(value):
                   " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (text,))
     return text, hosts
 
+def kind_counts(devices):
+    tvs = sum(1 for d in devices if d.get("kind") == "tv")
+    return {"found": len(devices), "found_tvs": tvs,
+            "found_speakers": len(devices) - tvs}
+
+def record_last_scan(focus, devices, subnets_text):
+    info = kind_counts(devices)
+    info.update({"focus": focus, "subnets": subnets_text,
+                 "at": int(time.time())})
+    try:
+        with _db_lock, db() as c:
+            c.execute("INSERT INTO settings VALUES('cast_last_scan',?)"
+                      " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (json.dumps(info),))
+    except Exception:
+        pass  # a scan result must never fail because bookkeeping did
+    return info
+
+def last_scan():
+    try:
+        return json.loads(setting("cast_last_scan", "") or "null")
+    except ValueError:
+        return None
+
 def _unicast_ssdp_locations(host, timeout=0.7):
     locations = set()
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
@@ -1337,10 +1361,11 @@ def probe_host(host, timeout=0.7):
 _cast_scans = {}
 _cast_scans_lock = threading.Lock()
 
-def start_cast_scan(hosts, subnets_text):
+def start_cast_scan(hosts, subnets_text, focus="all"):
     scan_id = secrets.token_hex(6)
     state = {"id": scan_id, "status": "running", "subnets": subnets_text,
              "total": len(hosts), "checked": 0, "found": 0, "percent": 0,
+             "focus": focus, "found_tvs": 0, "found_speakers": 0,
              "devices": [], "error": "", "cancelled": False}
     with _cast_scans_lock:
         _cast_scans[scan_id] = state
@@ -1356,7 +1381,7 @@ def _run_cast_scan(hosts, state):
             if key in seen:
                 continue
             seen.add(key); found.append(dev); remember_device(dev)
-        state["found"] = len(found)
+        state.update(kind_counts(found))
         state["devices"] = [{"name": display_name(d),
                               "kind": d.get("kind", "speaker"),
                               "model": d.get("model", "")} for d in found]
@@ -1387,6 +1412,8 @@ def _run_cast_scan(hosts, state):
             add(multi.get("devices", []))
         state["percent"] = 100 if not state["cancelled"] else state["percent"]
         state["status"] = "cancelled" if state["cancelled"] else "done"
+        state["last_scan"] = record_last_scan(
+            state.get("focus", "all"), found, state["subnets"])
     except Exception as exc:
         state["status"] = "error"
         state["error"] = "The wide scan stopped: %s" % exc
@@ -3542,7 +3569,8 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError:
                 hosts = []
             return self.send_json({"subnets": text, "hosts": len(hosts),
-                                   "max_hosts": MAX_SCAN_HOSTS})
+                                   "max_hosts": MAX_SCAN_HOSTS,
+                                   "last_scan": last_scan()})
         m = re.match(r"^/api/cast/discover/([\w-]+)$", path)
         if m:
             with _cast_scans_lock:
@@ -4210,18 +4238,24 @@ class Handler(BaseHTTPRequestHandler):
                     _, hosts = parse_scan_subnets(text)
             except ValueError as exc:
                 return self.send_error_json(400, str(exc))
+            focus = body.get("focus") or "all"
+            if focus not in ("all", "speakers", "tvs"):
+                return self.send_error_json(400, "Scan for speakers, TVs, or both.")
             if hosts:
-                state = start_cast_scan(hosts, text)
+                state = start_cast_scan(hosts, text, focus)
                 audit(user["username"], "cast_discover_wide", text)
                 return self.send_json({"scan_id": state["id"],
-                                       "status": "running",
+                                       "status": "running", "focus": focus,
                                        "subnets": text, "total": len(hosts)})
             found = ssdp_discover()
             for dev in found:
                 remember_device(dev)
             audit(user["username"], "cast_discover", str(len(found)))
+            info = record_last_scan(focus, found, "")
             return self.send_json({
-                "found": len(found), "status": "done", "subnets": "",
+                "found": len(found), "found_tvs": info["found_tvs"],
+                "found_speakers": info["found_speakers"], "focus": focus,
+                "last_scan": info, "status": "done", "subnets": "",
                 "devices": [{"name": display_name(d),
                              "kind": d.get("kind", "speaker"),
                              "model": d.get("model", "")} for d in found]})

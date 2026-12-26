@@ -23,6 +23,7 @@ var state = {
   openPlaylist: null, // {id,name,tracks}
   rooms: [],
   kirraRooms: [],
+  openMenu: null,
   diagnostics: [],
   diagnosticsDetail: null,
   castTimer: null,
@@ -1652,9 +1653,29 @@ function renderRooms() {
     var playing = /play/i.test(room.state || '');
     var dur = Number(room.duration) || 0;
     var pos = Number(room.position) || 0;
+    var menuId = 'device:' + room.id;
+    var roomChoices = (state.kirraRooms || []).map(function (kr) {
+      var member = (kr.members || []).indexOf(room.id) !== -1;
+      return '<button type="button" class="menu-item" data-device-add-room="' + esc(room.id) +
+        '" data-target-room="' + kr.id + '">' + (member ? '✓ In ' : 'Add to ') + esc(kr.name) + '</button>';
+    }).join('');
     return '<article class="room-card">' +
       '<div class="row space-between wrap"><h2>' + esc(room.name || 'Speaker') + '</h2>' +
-      '<span class="badge ' + (room.online ? 'ok' : 'off') + '">' + esc(roomStateLabel(room)) + '</span></div>' +
+      '<span class="row wrap"><span class="badge ' + (room.online ? 'ok' : 'off') + '">' + esc(roomStateLabel(room)) + '</span>' +
+      '<span class="menu-wrap"><button type="button" class="icon-btn menu-btn" data-menu-toggle="' + esc(menuId) +
+      '" aria-haspopup="menu" aria-expanded="' + (state.openMenu === menuId) +
+      '" aria-label="More options for ' + esc(room.name || 'device') + '">⋮</button>' +
+      '<span class="menu" role="menu"' + (state.openMenu === menuId ? '' : ' hidden') + '>' +
+      roomChoices +
+      '<button type="button" class="menu-item" data-device-create-room="' + esc(room.id) +
+      '" data-room-name="' + esc(room.name || '') + '">Create room with this device</button>' +
+      '<button type="button" class="menu-item" data-room-rename="' + esc(room.id) +
+      '" data-room-name="' + esc(room.name || '') + '">Rename</button>' +
+      '<button type="button" class="menu-item" data-device-volume="' + esc(room.id) + '">Volume</button>' +
+      '<button type="button" class="menu-item" data-device-diagnostics="' + esc(room.id) + '">Diagnostics</button>' +
+      '<button type="button" class="menu-item danger" data-room-forget="' + esc(room.id) +
+      '" data-room-name="' + esc(room.name || '') + '">Forget</button>' +
+      '</span></span></span></div>' +
       '<p class="muted small">' + deviceKindLabel(room) + ' · ' + esc(room.model || (room.kind === 'tv' ? 'TV' : 'Speaker')) +
       (room.online ? '' : ' · last seen ' + esc(fmtDate(room.last_seen))) + '</p>' +
       (room.controlled_elsewhere
@@ -1680,8 +1701,6 @@ function renderRooms() {
       '<button type="button" class="btn small-btn" data-room-next="' + esc(room.id) + '">⏭ Next</button>' +
       '<button type="button" class="btn small-btn" data-room-stop="' + esc(room.id) + '">⏹ Stop</button>' +
       '<button type="button" class="btn small-btn" data-room-queue-toggle="' + esc(room.id) + '">Queue</button>' +
-      '<button type="button" class="btn small-btn" data-room-rename="' + esc(room.id) + '" data-room-name="' + esc(room.name || '') + '">Rename</button>' +
-      '<button type="button" class="btn small-btn btn-ghost" data-room-forget="' + esc(room.id) + '" data-room-name="' + esc(room.name || '') + '">Forget</button>' +
       '</div>' +
       '<div class="volume-row"><button type="button" class="icon-btn" data-room-mute="' + esc(room.id) + '" data-muted="' + (room.muted ? '1' : '0') + '" aria-label="Mute or unmute ' + esc(room.name || 'room') + '">' + (room.muted ? '🔇' : '🔊') + '</button>' +
       '<input type="range" min="0" max="100" value="' + esc(room.volume == null ? 50 : room.volume) + '" data-room-volume="' + esc(room.id) + '" aria-label="Volume in ' + esc(room.name || 'room') + '"></div>' +
@@ -1700,7 +1719,17 @@ function renderRooms() {
     if (restored) restored.focus();
   }
 }
+function toggleMenu(id) {
+  state.openMenu = state.openMenu === id ? null : id;
+  renderKirraRooms(); renderRooms();
+}
+document.addEventListener('click', function (e) {
+  if (state.openMenu && !e.target.closest('.menu-wrap')) {
+    state.openMenu = null; renderKirraRooms(); renderRooms();
+  }
+});
 function castAction(roomId, action, body, successMsg) {
+  state.openMenu = null;
   return api('/api/cast/rooms/' + encodeURIComponent(roomId) + '/' + action, { method: 'POST', body: body || {} })
     .then(function () { if (successMsg) toast(successMsg); return loadRooms(true); })
     .catch(function (err) { toast(err.message, true); });
@@ -1718,10 +1747,23 @@ function renderKirraRooms() {
         '" value="' + esc(sp.id) + '"' + (on ? ' checked' : '') + '> ' + esc(sp.name) +
         (sp.online ? '' : ' <span class="muted">(offline)</span>') + '</label>';
     }).join('');
-    return '<article class="room-card"><div class="row space-between wrap"><h3>' + esc(room.name) +
+    var kMenuId = 'room:' + room.id;
+    return '<article class="room-card" data-kroom-card="' + room.id + '"><div class="row space-between wrap"><h3>' + esc(room.name) +
       (room.preset ? ' <span class="badge ok">★ Preset</span>' : '') +
-      '</h3><span class="badge ok">' + members.length + (members.length === 1 ? ' device' : ' devices') +
-      (room.online_count != null ? ' · ' + room.online_count + ' online' : '') + '</span></div>' +
+      '</h3><span class="row wrap"><span class="badge ok">' + members.length + (members.length === 1 ? ' device' : ' devices') +
+      (room.online_count != null ? ' · ' + room.online_count + ' online' : '') + '</span>' +
+      '<span class="menu-wrap"><button type="button" class="icon-btn menu-btn" data-menu-toggle="' + kMenuId +
+      '" aria-haspopup="menu" aria-expanded="' + (state.openMenu === kMenuId) +
+      '" aria-label="More options for room ' + esc(room.name) + '">⋮</button>' +
+      '<span class="menu" role="menu"' + (state.openMenu === kMenuId ? '' : ' hidden') + '>' +
+      '<button type="button" class="menu-item" data-kroom-rename="' + room.id +
+      '" data-kroom-name="' + esc(room.name) + '">Rename room</button>' +
+      '<button type="button" class="menu-item" data-kroom-members="' + room.id + '">Members</button>' +
+      '<button type="button" class="menu-item" data-kroom-preset="' + room.id +
+      '" data-preset="' + (room.preset ? '1' : '0') + '">' +
+      (room.preset ? '★ Preset saved — tap to remove' : '☆ Save as preset') + '</button>' +
+      '<button type="button" class="menu-item danger" data-kroom-delete="' + room.id + '">Delete room</button>' +
+      '</span></span></span></div>' +
       '<p class="muted small">' + esc(syncLabel(room)) +
       (room.coordinator ? ' · Coordinator: ' + esc(room.coordinator) : '') +
       (room.joined && room.joined.length ? ' · In sync: ' + esc(room.joined.join(', ')) : '') +
@@ -1734,22 +1776,19 @@ function renderKirraRooms() {
       '<div class="row wrap">' +
       '<button type="button" class="btn small-btn btn-primary" data-kroom-play="' + room.id + '">▶ Group &amp; play current track</button>' +
       '<button type="button" class="btn small-btn" data-kroom-apply="' + room.id + '">Apply preset (group only)</button>' +
-      '<button type="button" class="btn small-btn" data-kroom-preset="' + room.id + '" data-preset="' + (room.preset ? '1' : '0') + '">' +
-        (room.preset ? '★ Preset saved' : '☆ Save as preset') + '</button>' +
       '<button type="button" class="btn small-btn" data-kroom-prev="' + room.id + '">⏮ Prev</button>' +
       '<button type="button" class="btn small-btn" data-kroom-pause="' + room.id + '">⏸ Pause</button>' +
       '<button type="button" class="btn small-btn" data-kroom-resume="' + room.id + '">▶ Resume</button>' +
       '<button type="button" class="btn small-btn" data-kroom-next="' + room.id + '">⏭ Next</button>' +
       '<button type="button" class="btn small-btn" data-kroom-stop="' + room.id + '">⏹ Stop</button>' +
       '<button type="button" class="btn small-btn" data-kroom-ungroup="' + room.id + '">Ungroup</button>' +
-      '<button type="button" class="btn small-btn" data-kroom-rename="' + room.id + '" data-kroom-name="' + esc(room.name) + '">Rename room</button>' +
-      '<button type="button" class="btn small-btn" data-kroom-delete="' + room.id + '">Delete room</button>' +
       '</div><div class="volume-row"><span aria-hidden="true">🔊</span>' +
       '<input type="range" min="0" max="100" value="40" data-kroom-volume="' + room.id +
       '" aria-label="Volume for ' + esc(room.name) + '"></div></article>';
   }).join('');
 }
 function kirraRoomAction(roomId, action, body, successMsg) {
+  state.openMenu = null;
   return api('/api/cast/kirra-rooms/' + roomId + '/' + action, { method: 'POST', body: body || {} })
     .then(function (data) {
       if (data.kirra_rooms) { state.kirraRooms = data.kirra_rooms; renderKirraRooms(); }
@@ -1774,6 +1813,56 @@ function loadRoomQueue(roomId) {
   });
 }
 $('roomsList').addEventListener('click', function (e) {
+  var menuBtn = e.target.closest('[data-menu-toggle]');
+  if (menuBtn) { toggleMenu(menuBtn.getAttribute('data-menu-toggle')); return; }
+  var addRoom = e.target.closest('[data-device-add-room]');
+  if (addRoom) {
+    state.openMenu = null;
+    kirraRoomAction(addRoom.getAttribute('data-target-room'), 'members',
+      { device_id: addRoom.getAttribute('data-device-add-room'), add: true },
+      'Device added to the room.');
+    return;
+  }
+  var createRoom = e.target.closest('[data-device-create-room]');
+  if (createRoom) {
+    state.openMenu = null;
+    var devId = createRoom.getAttribute('data-device-create-room');
+    var roomName = window.prompt('New room name',
+      (createRoom.getAttribute('data-room-name') || 'My') + ' room');
+    if (roomName && roomName.trim()) {
+      api('/api/cast/kirra-rooms', { method: 'POST', body: { name: roomName.trim() } })
+        .then(function (data) {
+          return api('/api/cast/kirra-rooms/' + data.id + '/members',
+            { method: 'POST', body: { device_id: devId, add: true } });
+        }).then(function () {
+          toast('Room “' + roomName.trim() + '” created with this device.');
+          loadRooms(true);
+        }).catch(function (err) { toast(err.message, true); });
+    }
+    return;
+  }
+  var volBtn = e.target.closest('[data-device-volume]');
+  if (volBtn) {
+    state.openMenu = null; renderRooms();
+    var slider = document.querySelector('[data-room-volume="' +
+      volBtn.getAttribute('data-device-volume') + '"]');
+    if (slider) { slider.scrollIntoView({ block: 'center' }); slider.focus(); }
+    return;
+  }
+  var diag = e.target.closest('[data-device-diagnostics]');
+  if (diag) {
+    state.openMenu = null;
+    var dev = (state.rooms || []).filter(function (r) {
+      return String(r.id) === diag.getAttribute('data-device-diagnostics');
+    })[0];
+    renderRooms();
+    if (dev) toast(deviceKindLabel(dev) + ' · ' + (dev.model || '') + ' · ' +
+      roomStateLabel(dev) + (dev.online ? '' : ' · last seen ' + fmtDate(dev.last_seen)) +
+      '. See Network check above for scan diagnostics.');
+    var box = $('castDiagnostics');
+    if (box && !box.hidden) box.scrollIntoView({ block: 'center' });
+    return;
+  }
   var map = [
     ['data-room-pause', 'pause', 'Paused.'],
     ['data-room-resume', 'resume', 'Playing.'],
@@ -1861,6 +1950,21 @@ if (krList) {
       cb.checked ? 'Device added to the room.' : 'Device removed from the room.');
   });
   krList.addEventListener('click', function (e) {
+    var menuBtn = e.target.closest('[data-menu-toggle]');
+    if (menuBtn) { toggleMenu(menuBtn.getAttribute('data-menu-toggle')); return; }
+    var membersBtn = e.target.closest('[data-kroom-members]');
+    if (membersBtn) {
+      state.openMenu = null; renderKirraRooms();
+      var card = document.querySelector('[data-kroom-card="' +
+        membersBtn.getAttribute('data-kroom-members') + '"]');
+      if (card) {
+        card.scrollIntoView({ block: 'center' });
+        var first = card.querySelector('[data-kroom-member]');
+        if (first) first.focus();
+        else toast('Discover speakers or TVs first, then tick them into this room.');
+      }
+      return;
+    }
     var play = e.target.closest('[data-kroom-play]');
     if (play) {
       var item = currentItem();
@@ -1934,24 +2038,34 @@ $('roomsList').addEventListener('change', function (e) {
   castAction(seek.getAttribute('data-room-seek'), 'seek', { position: (Number(seek.value) / 1000) * dur }, 'Seeked.');
 });
 var castScanId = null;
+function scanResultText(info) {
+  if (!info) return 'No scan yet this session — tap Scan for speakers & TVs.';
+  var when = info.at ? ' at ' + new Date(info.at * 1000).toLocaleTimeString() : '';
+  return 'Last scan' + when + ': found ' + info.found + ' device(s) — ' +
+    (info.found_speakers || 0) + ' speaker(s), ' + (info.found_tvs || 0) + ' TV(s)' +
+    (info.subnets ? ' (including extra subnets ' + info.subnets + ')' : ' (this network only)') + '.';
+}
+function showScanSettings(data) {
+  $('scanSubnets').value = data.subnets || '';
+  $('scanSettingsStatus').textContent = data.subnets
+    ? ('Saved: ' + data.subnets + ' (' + data.hosts + ' extra addresses).')
+    : 'Saved: blank — this network only.';
+  if (data.last_scan !== undefined) {
+    $('lastScanResult').textContent = scanResultText(data.last_scan);
+  }
+}
 function loadScanSettings() {
-  return api('/api/cast/scan-settings').then(function (data) {
-    $('scanSubnets').value = data.subnets || '';
-    $('scanSettingsStatus').textContent = data.subnets
-      ? ('Wide scan on: ' + data.hosts + ' addresses across ' + data.subnets + '.')
-      : 'Default network scan (no subnets entered).';
-  }).catch(function () { /* older server: leave blank */ });
+  return api('/api/cast/scan-settings').then(showScanSettings)
+    .catch(function () { /* older server: leave blank */ });
 }
 $('scanSettingsForm').addEventListener('submit', function (e) {
   e.preventDefault();
   api('/api/cast/scan-settings', { method: 'POST',
       body: { subnets: $('scanSubnets').value.trim() } })
     .then(function (data) {
-      $('scanSubnets').value = data.subnets || '';
-      $('scanSettingsStatus').textContent = data.subnets
-        ? ('Saved. Discover will scan ' + data.hosts + ' addresses across ' + data.subnets + ', plus the default network.')
-        : 'Saved. Discover will use the default network scan.';
-      toast('Scan subnets saved.');
+      showScanSettings(data);
+      toast(data.subnets ? 'Extra subnets saved — tap Scan now to use them.'
+                         : 'Saved blank — scans use this network only.');
     })
     .catch(function (err) { toast(err.message, true); });
 });
@@ -1962,7 +2076,8 @@ function pollCastScan(done) {
     $('castScanBar').style.width = (st.percent || 0) + '%';
     $('castScanText').textContent = 'Scanning ' + st.subnets + ' — ' +
       st.checked + ' of ' + st.total + ' addresses (' + (st.percent || 0) +
-      '%), ' + st.found + ' found so far…';
+      '%), ' + st.found + ' found so far (' + (st.found_speakers || 0) +
+      ' speaker(s), ' + (st.found_tvs || 0) + ' TV(s))…';
     if (st.status === 'running') {
       setTimeout(function () { pollCastScan(done); }, 800);
       return;
@@ -1970,10 +2085,10 @@ function pollCastScan(done) {
     castScanId = null;
     $('castScanProgress').hidden = true;
     loadRooms().then(function () {
+      if (st.last_scan) $('lastScanResult').textContent = scanResultText(st.last_scan);
       if (st.status === 'cancelled') toast('Scan cancelled — ' + st.found + ' device(s) found before cancelling.');
       else if (st.status === 'error') toast(st.error || 'The scan stopped.', true);
-      else toast(st.found ? ('Found ' + st.found + (st.found === 1 ? ' device.' : ' devices.'))
-                          : 'No speakers or TVs found on those subnets or the default network.', !st.found);
+      else toast(scanFocusResult(st), !scanFocusCount(st));
       done();
     });
   }).catch(function (err) {
@@ -1986,23 +2101,52 @@ $('castScanCancel').addEventListener('click', function () {
   api('/api/cast/discover/' + castScanId + '/cancel', { method: 'POST', body: {} })
     .catch(function (err) { toast(err.message, true); });
 });
-$('discoverBtn').addEventListener('click', function () {
-  var done = busy($('discoverBtn'), 'Discovering…');
+function scanFocusCount(info) {
+  if (!info) return 0;
+  if (info.focus === 'tvs') return info.found_tvs || 0;
+  if (info.focus === 'speakers') return info.found_speakers || 0;
+  return info.found || 0;
+}
+function scanFocusResult(info) {
+  var n = scanFocusCount(info);
+  if (info.focus === 'tvs') return n ? ('Found ' + n + ' TV(s) — ' +
+    (info.found_speakers || 0) + ' speaker(s) also seen.')
+    : 'No TVs found. Switch the TV on, enable its network/media-sharing setting, then scan again — or add it by address below.';
+  if (info.focus === 'speakers') return n ? ('Found ' + n + ' speaker(s) — ' +
+    (info.found_tvs || 0) + ' TV(s) also seen.')
+    : 'No speakers found. Work through the network check below, or add one by address.';
+  return n ? ('Found ' + n + ' device(s): ' + (info.found_speakers || 0) +
+    ' speaker(s), ' + (info.found_tvs || 0) + ' TV(s).')
+    : 'No speakers or TVs found. Work through the network check below, or add one by address.';
+}
+function runCastScan(focus, btn, label) {
+  var done = busy(btn, label);
   var subnets = $('scanSubnets').value.trim();
-  $('castStatus').textContent = subnets
-    ? 'Scanning ' + subnets + ' plus the default network…'
-    : 'Looking for speakers and TVs on your network… this can take a few seconds.';
-  api('/api/cast/discover', { method: 'POST', body: { subnets: subnets } })
+  var what = focus === 'tvs' ? 'TVs' : focus === 'speakers' ? 'speakers' : 'speakers and TVs';
+  $('castStatus').textContent = 'Scanning for ' + what +
+    (subnets ? ' on this network plus extra subnets ' + subnets + '…' : ' on this network…');
+  api('/api/cast/discover', { method: 'POST', body: { subnets: subnets, focus: focus } })
     .then(function (data) {
       if (data.scan_id) { castScanId = data.scan_id; pollCastScan(done); return; }
+      if (data.last_scan) $('lastScanResult').textContent = scanResultText(data.last_scan);
       return loadRooms().then(function () {
-        var found = data && data.found != null ? data.found : state.rooms.length;
-        toast(found ? ('Found ' + found + (found === 1 ? ' device.' : ' devices.'))
-                    : 'No speakers or TVs found. Work through the network check below, or add one by address.', !found);
+        toast(scanFocusResult(data), !scanFocusCount(data));
         done();
       });
     })
     .catch(function (err) { toast(err.message, true); $('castStatus').textContent = ''; done(); });
+}
+$('discoverBtn').addEventListener('click', function () {
+  runCastScan('all', $('discoverBtn'), 'Scanning…');
+});
+$('scanSpeakersBtn').addEventListener('click', function () {
+  runCastScan('speakers', $('scanSpeakersBtn'), 'Scanning…');
+});
+$('scanTvsBtn').addEventListener('click', function () {
+  runCastScan('tvs', $('scanTvsBtn'), 'Scanning…');
+});
+$('scanNowBtn').addEventListener('click', function () {
+  runCastScan('all', $('scanNowBtn'), 'Scanning…');
 });
 $('manualAddForm').addEventListener('submit', function (e) {
   e.preventDefault();

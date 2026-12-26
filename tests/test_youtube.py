@@ -88,7 +88,7 @@ class StaticYouTubeTest(unittest.TestCase):
         for name in ("app.py", "static/app.js", "static/index.html",
                      "README.md", "docs/USER-GUIDE.md"):
             self.assertNotIn("metube", read(name).lower(), name)
-        self.assertIn("kirraplay-suite-shell-v14", read("static", "sw.js"))
+        self.assertIn("kirraplay-suite-shell-v15", read("static", "sw.js"))
         js = read("static", "app.js")
         self.assertIn("/api/youtube/stream", js)   # stream first
         self.assertIn("ytWatchEmbed", js)          # embed fallback only

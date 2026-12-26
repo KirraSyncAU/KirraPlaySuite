@@ -119,7 +119,7 @@ against real client apps).
   on your local network. The server and the speakers must be on the same
   home network — not a guest Wi-Fi network. Speakers on another subnet or
   VLAN segment can be found by entering that subnet under KirraCast
-  **Scan subnets** (blank = default scan), if the server can route there.
+  **Scan extra subnets (optional)** (blank = this network only), if the server can route there.
   If nothing is found, the
   user guide has a plain-words checklist, and you can also add a speaker
   manually by its address.
@@ -239,4 +239,4 @@ MIT licence — see [LICENSE](LICENSE). Copyright and takedown notices: see
 [COPYRIGHT.md](COPYRIGHT.md) — contact **KirraSyncAU@gmail.com**.
 
 
-**Speakers on another subnet?** In KirraCast, **Scan subnets** is optional: leave it blank for the default network scan, or enter subnets such as `192.168.11.0/24, 192.168.22.0/24` and Discover checks every address in them directly (progress and cancel shown), merged with the default results. Private home-network ranges only, up to 4,096 addresses; the server must be able to route to those subnets.
+**Speakers on another subnet?** In KirraCast, **Scan extra subnets (optional)**: leave blank for this network only. Example for second network: `192.168.22.0/24` — tap **Save**, then **Scan now**, and every address there is checked every address in them directly (progress and cancel shown), merged with the default results. Private home-network ranges only, up to 4,096 addresses; the server must be able to route to those subnets.

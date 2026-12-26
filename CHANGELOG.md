@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.3 — KirraCast TV scan, 3-dot menus, plain subnet scan
+
+- Explicit **Scan for speakers**, **Scan for TVs** and combined scan;
+  results report speaker/TV counts separately, and the extra-subnet
+  wide scan covers TVs as well as speakers. Devices are labelled
+  🔊 Speaker / 📺 TV everywhere.
+- Every device card has a **⋮** menu: Add to room, Create room with
+  this device, Rename, Volume, Diagnostics, Forget. Every room card
+  has **⋮**: Rename, Members, preset, Delete.
+- Subnet field is plain: **Scan extra subnets (optional)** — "Leave
+  blank for this network only. Example for second network:
+  192.168.22.0/24" — with distinct **Save** and **Scan now** buttons,
+  the saved value shown, and the last scan result count kept.
+  Shell v15.
+
 ## 0.7.2 — Modify / Remove library
 
 - Every KirraMedia library card (Home and Media folders) now has

@@ -125,7 +125,7 @@ In **KirraPlay → YouTube**, paste a video or playlist link and tap
 
 ## Play on speakers & TVs (KirraCast)
 
-1. Open **KirraCast** and tap **Discover speakers & TVs**. Devices on your
+1. Open **KirraCast** and tap **Scan for speakers & TVs** (or **Scan for speakers** / **Scan for TVs** on their own). Tap **⋮** on a device to add it to a room or create a room with it. Devices on your
    network that accept casting are listed as 🔊 Speaker or 📺 TV — the
    suite asks each device what it can play, so a TV is recognised by the
    video formats it advertises.
@@ -169,7 +169,7 @@ server can hear the local network. If nothing appears:
   network. Guest Wi-Fi is deliberately walled off.
 - **Network segments (VLANs) / other subnets?** Discovery announcements
   usually do not cross between segments. Enter those subnets under
-  KirraCast **Scan subnets** (for example `192.168.22.0/24`) and Discover
+  KirraCast **Scan extra subnets (optional)** (for example `192.168.22.0/24`), Save, then Scan
   checks every address there directly — blank means the default scan.
   Adding by address (below) can also work across segments.
 - **TV awake?** Many TVs only announce themselves while on, and some
@@ -296,4 +296,4 @@ Speakers play **audio only**: "Play on…" is for music. Video stays on the
 screen you are watching, and the app says so instead of pretending.
 
 
-**Speakers on another subnet?** In KirraCast, **Scan subnets** is optional: leave it blank for the default network scan, or enter subnets such as `192.168.11.0/24, 192.168.22.0/24` and Discover checks every address in them directly (progress and cancel shown), merged with the default results. Private home-network ranges only, up to 4,096 addresses; the server must be able to route to those subnets.
+**Speakers on another subnet?** In KirraCast, **Scan extra subnets (optional)**: leave blank for this network only. Example for second network: `192.168.22.0/24` — tap **Save**, then **Scan now**, and every address there is checked every address in them directly (progress and cancel shown), merged with the default results. Private home-network ranges only, up to 4,096 addresses; the server must be able to route to those subnets.

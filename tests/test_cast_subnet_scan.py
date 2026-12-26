@@ -86,7 +86,7 @@ class WideScanTest(unittest.TestCase):
         js = open(os.path.join(ROOT, "static/app.js")).read()
         for marker in ("scanSubnets", "scanSettingsForm", "castScanProgress",
                        "castScanBar", "castScanCancel",
-                       "192.168.22.0/24", "Leave blank for the default"):
+                       "192.168.22.0/24", "Leave blank for this network only"):
             self.assertIn(marker, html)
         for marker in ("/api/cast/scan-settings", "/api/cast/discover/",
                        "loadScanSettings", "pollCastScan"):
