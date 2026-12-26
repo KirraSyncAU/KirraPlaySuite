@@ -23,6 +23,7 @@ var state = {
   openPlaylist: null, // {id,name,tracks}
   rooms: [],
   kirraRooms: [],
+  editRoomId: null,
   openMenu: null,
   diagnostics: [],
   diagnosticsDetail: null,
@@ -1878,16 +1879,41 @@ function castAction(roomId, action, body, successMsg) {
 function renderKirraRooms() {
   var box = $('kirraRoomsList');
   if (!box) return;
+  var draftName = null;
+  if (state.editRoomId != null) {
+    var draft = box.querySelector('[data-kroom-edit-name="' + state.editRoomId + '"]');
+    if (draft && document.activeElement === draft) draftName = draft.value;
+  }
   var rooms = state.kirraRooms || [];
   if (!rooms.length) { box.innerHTML = '<p class="muted">No rooms of your own yet.</p>'; return; }
-  box.innerHTML = rooms.map(function (room) {
+  box.innerHTML = rooms.map(function (room, roomIndex) {
     var members = room.members || [];
-    var checks = (state.rooms || []).map(function (sp) {
+    var byId = {};
+    (state.rooms || []).forEach(function (sp) { byId[sp.id] = sp; });
+    var ordered = members.map(function (id) { return byId[id]; }).filter(Boolean)
+      .concat((state.rooms || []).filter(function (sp) {
+        return members.indexOf(sp.id) === -1;
+      }));
+    var checks = ordered.map(function (sp) {
       var on = members.indexOf(sp.id) !== -1;
-      return '<label class="check-row"><input type="checkbox" data-kroom-member="' + room.id +
-        '" value="' + esc(sp.id) + '"' + (on ? ' checked' : '') + '> ' + esc(sp.name) +
-        (sp.online ? '' : ' <span class="muted">(offline)</span>') + '</label>';
+      var pos = members.indexOf(sp.id);
+      return '<div class="row wrap"><label class="check-row"><input type="checkbox" data-kroom-member="' + room.id +
+        '" value="' + esc(sp.id) + '"' + (on ? ' checked' : '') + '> ' + deviceKindLabel(sp) + ' ' + esc(sp.name) +
+        (sp.online ? ' <span class="badge ok">online</span>' : ' <span class="muted">(offline)</span>') +
+        (pos === 0 ? ' <span class="badge">coordinator</span>' : '') + '</label>' +
+        (on ? '<button type="button" class="btn small-btn" data-kroom-member-move="' + room.id +
+          '" data-device-id="' + esc(sp.id) + '" data-direction="up"' + (pos === 0 ? ' disabled' : '') +
+          ' aria-label="Move ' + esc(sp.name) + ' up">↑</button>' +
+          '<button type="button" class="btn small-btn" data-kroom-member-move="' + room.id +
+          '" data-device-id="' + esc(sp.id) + '" data-direction="down"' +
+          (pos === members.length - 1 ? ' disabled' : '') +
+          ' aria-label="Move ' + esc(sp.name) + ' down">↓</button>' : '') + '</div>';
     }).join('');
+    var editing = state.editRoomId === room.id;
+    var memberNames = members.map(function (id) {
+      var sp = byId[id];
+      return sp ? sp.name + (sp.online ? '' : ' (offline)') : id;
+    }).join(', ');
     var kMenuId = 'room:' + room.id;
     return '<article class="room-card" data-kroom-card="' + room.id + '"><div class="row space-between wrap"><h3>' + esc(room.name) +
       (room.preset ? ' <span class="badge ok">★ Preset</span>' : '') +
@@ -1899,6 +1925,12 @@ function renderKirraRooms() {
       '<span class="menu" role="menu"' + (state.openMenu === kMenuId ? '' : ' hidden') + '>' +
       '<button type="button" class="menu-item" data-kroom-rename="' + room.id +
       '" data-kroom-name="' + esc(room.name) + '">Rename room</button>' +
+      '<button type="button" class="menu-item" data-kroom-edit="' + room.id + '">' +
+      (editing ? 'Close edit' : 'Edit group') + '</button>' +
+      '<button type="button" class="menu-item" data-kroom-move="' + room.id +
+      '" data-direction="up"' + (roomIndex === 0 ? ' disabled' : '') + '>Move group up</button>' +
+      '<button type="button" class="menu-item" data-kroom-move="' + room.id +
+      '" data-direction="down"' + (roomIndex === rooms.length - 1 ? ' disabled' : '') + '>Move group down</button>' +
       '<button type="button" class="menu-item" data-kroom-members="' + room.id + '">Members</button>' +
       '<button type="button" class="menu-item" data-kroom-preset="' + room.id +
       '" data-preset="' + (room.preset ? '1' : '0') + '">' +
@@ -1913,7 +1945,18 @@ function renderKirraRooms() {
         (room.now_playing.artist ? ' — ' + esc(room.now_playing.artist) : '') : '') +
       (room.queue_length ? '<br>Queue ' + (room.queue_index + 1) + ' of ' + room.queue_length : '') +
       '</p>' +
-      (checks || '<p class="muted small">Discover speakers first, then tick them into this room.</p>') +
+      '<p class="muted small">' + (memberNames ? 'Members: ' + esc(memberNames) : 'No members yet — Edit group to add speakers or TVs.') + '</p>' +
+      '<div class="row wrap"><button type="button" class="btn small-btn" data-kroom-edit="' + room.id + '">' +
+      (editing ? 'Close edit' : '✎ Edit group') + '</button></div>' +
+      (editing
+        ? '<div class="edit-panel" data-kroom-edit-panel="' + room.id + '">' +
+          '<label>Group name <input type="text" data-kroom-edit-name="' + room.id +
+          '" value="' + esc(room.name) + '"></label>' +
+          '<p class="muted small">Tick members (newly scanned devices included). First member is the coordinator; use ↑ ↓ to reorder.</p>' +
+          (checks || '<p class="muted small">Discover speakers or TVs first, then tick them into this group.</p>') +
+          '<div class="row wrap"><button type="button" class="btn small-btn btn-primary" data-kroom-edit-save="' + room.id + '">Save group</button>' +
+          '<button type="button" class="btn small-btn" data-kroom-edit="' + room.id + '">Cancel</button></div></div>'
+        : '') +
       '<div class="row wrap">' +
       '<button type="button" class="btn small-btn btn-primary" data-kroom-play="' + room.id + '">▶ Group &amp; play current track</button>' +
       '<button type="button" class="btn small-btn" data-kroom-apply="' + room.id + '">Apply preset (group only)</button>' +
@@ -1927,6 +1970,10 @@ function renderKirraRooms() {
       '<input type="range" min="0" max="100" value="40" data-kroom-volume="' + room.id +
       '" aria-label="Volume for ' + esc(room.name) + '"></div></article>';
   }).join('');
+  if (draftName != null) {
+    var restored = box.querySelector('[data-kroom-edit-name="' + state.editRoomId + '"]');
+    if (restored) { restored.value = draftName; restored.focus(); }
+  }
 }
 function kirraRoomAction(roomId, action, body, successMsg) {
   state.openMenu = null;
@@ -2086,6 +2133,7 @@ var krList = $('kirraRoomsList');
 if (krList) {
   krList.addEventListener('change', function (e) {
     var cb = e.target.closest('[data-kroom-member]');
+    if (cb && state.editRoomId === Number(cb.getAttribute('data-kroom-member'))) return;
     if (cb) kirraRoomAction(cb.getAttribute('data-kroom-member'), 'members',
       { device_id: cb.value, add: cb.checked },
       cb.checked ? 'Device added to the room.' : 'Device removed from the room.');
@@ -2093,9 +2141,53 @@ if (krList) {
   krList.addEventListener('click', function (e) {
     var menuBtn = e.target.closest('[data-menu-toggle]');
     if (menuBtn) { toggleMenu(menuBtn.getAttribute('data-menu-toggle')); return; }
+    var editBtn = e.target.closest('[data-kroom-edit]');
+    if (editBtn) {
+      var eid = Number(editBtn.getAttribute('data-kroom-edit'));
+      state.editRoomId = state.editRoomId === eid ? null : eid;
+      state.openMenu = null; renderKirraRooms();
+      return;
+    }
+    var moveBtn = e.target.closest('[data-kroom-move]');
+    if (moveBtn) {
+      kirraRoomAction(moveBtn.getAttribute('data-kroom-move'), 'reorder',
+        { direction: moveBtn.getAttribute('data-direction') }, 'Group moved.');
+      return;
+    }
+    var memberMove = e.target.closest('[data-kroom-member-move]');
+    if (memberMove) {
+      kirraRoomAction(memberMove.getAttribute('data-kroom-member-move'), 'reorder',
+        { direction: memberMove.getAttribute('data-direction'),
+          device_id: memberMove.getAttribute('data-device-id') }, 'Member moved.');
+      return;
+    }
+    var saveBtn = e.target.closest('[data-kroom-edit-save]');
+    if (saveBtn) {
+      var sid = saveBtn.getAttribute('data-kroom-edit-save');
+      var nameInput = document.querySelector('[data-kroom-edit-name="' + sid + '"]');
+      var ticked = Array.prototype.slice.call(document.querySelectorAll(
+        '[data-kroom-member="' + sid + '"]:checked')).map(function (cb) { return cb.value; });
+      var newName = nameInput ? nameInput.value.trim() : '';
+      var chain = Promise.resolve();
+      if (newName) chain = chain.then(function () {
+        return api('/api/cast/kirra-rooms/' + sid + '/rename',
+          { method: 'POST', body: { name: newName } });
+      });
+      chain.then(function () {
+        return api('/api/cast/kirra-rooms/' + sid + '/members',
+          { method: 'POST', body: { device_ids: ticked } });
+      }).then(function () {
+        state.editRoomId = null;
+        toast('Group saved.');
+        loadRooms(true);
+      }).catch(function (err) { toast(err.message, true); });
+      return;
+    }
     var membersBtn = e.target.closest('[data-kroom-members]');
     if (membersBtn) {
-      state.openMenu = null; renderKirraRooms();
+      state.openMenu = null;
+      state.editRoomId = Number(membersBtn.getAttribute('data-kroom-members'));
+      renderKirraRooms();
       var card = document.querySelector('[data-kroom-card="' +
         membersBtn.getAttribute('data-kroom-members') + '"]');
       if (card) {

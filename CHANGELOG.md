@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.7.7
+- KirraCast Edit group: after creating a room/group, **✎ Edit group** renames it and adds/removes members from a checkbox list (newly scanned devices included, online/offline + coordinator shown), ↑↓ reorders members and groups, ★ preset and delete in the ⋮ menu; group list shows member names, count and online status. Order is saved (first member = coordinator). Shell v18.
+
 ## 0.7.6
 - KirraCast discovery fix: SSDP now searches ZonePlayer + AVTransport explicitly (Sonos speakers often ignore MediaRenderer/ssdp:all), sends M-SEARCH on every local interface (multi-homed/Docker hosts), longer timeout, dedupe by UDN; unicast subnet probing uses same targets.
 

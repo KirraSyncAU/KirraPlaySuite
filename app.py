@@ -20,7 +20,7 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.7.6"
+VERSION = "0.7.7"
 # Standalone modes (Phase 2 step 4): one codebase, four entry points.
 # KIRRAPLAY_MODE=suite (default, all three apps) | play | media | cast.
 # A single-app mode opens on that app and hides the other apps' nav;
@@ -109,9 +109,10 @@ CREATE TABLE IF NOT EXISTS devices(
   sink_protocols TEXT DEFAULT '', custom_name TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS kirra_rooms(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at INTEGER NOT NULL,
-  preset INTEGER DEFAULT 0);
+  preset INTEGER DEFAULT 0, sort_order INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS kirra_room_members(
   room_id INTEGER NOT NULL, device_id TEXT NOT NULL,
+  sort_order INTEGER DEFAULT 0,
   PRIMARY KEY(room_id, device_id));
 CREATE TABLE IF NOT EXISTS user_state(
   user_id INTEGER NOT NULL, track_id INTEGER NOT NULL,
@@ -174,6 +175,17 @@ def init_db():
         room_cols = {r[1] for r in c.execute("PRAGMA table_info(kirra_rooms)")}
         if "preset" not in room_cols:
             c.execute("ALTER TABLE kirra_rooms ADD COLUMN preset INTEGER DEFAULT 0")
+        if "sort_order" not in room_cols:
+            c.execute("ALTER TABLE kirra_rooms ADD COLUMN sort_order INTEGER DEFAULT 0")
+            for i, r in enumerate(c.execute(
+                    "SELECT id FROM kirra_rooms ORDER BY preset DESC, name")):
+                c.execute("UPDATE kirra_rooms SET sort_order=? WHERE id=?",
+                          (i, r[0]))
+        member_cols = {r[1] for r in c.execute(
+            "PRAGMA table_info(kirra_room_members)")}
+        if member_cols and "sort_order" not in member_cols:
+            c.execute("ALTER TABLE kirra_room_members "
+                      "ADD COLUMN sort_order INTEGER DEFAULT 0")
         row = c.execute("SELECT value FROM settings WHERE key='stream_secret'").fetchone()
         if not row:
             c.execute("INSERT INTO settings VALUES('stream_secret',?)",
@@ -1693,11 +1705,11 @@ def sonos_uuid(dev):
 def kirra_rooms():
     with db() as c:
         rooms = [dict(r) for r in c.execute(
-            "SELECT * FROM kirra_rooms ORDER BY preset DESC, name")]
+            "SELECT * FROM kirra_rooms ORDER BY sort_order, preset DESC, name")]
         for room in rooms:
             room["members"] = [r[0] for r in c.execute(
-                "SELECT device_id FROM kirra_room_members WHERE room_id=?",
-                (room["id"],))]
+                "SELECT device_id FROM kirra_room_members WHERE room_id=? "
+                "ORDER BY sort_order, device_id", (room["id"],))]
             room["preset"] = bool(room.get("preset"))
     return rooms
 
@@ -4520,15 +4532,17 @@ class Handler(BaseHTTPRequestHandler):
             if not name:
                 return self.send_error_json(400, "Give the room a name")
             with _db_lock, db() as c:
+                nxt = c.execute("SELECT COALESCE(MAX(sort_order),-1)+1 "
+                                "FROM kirra_rooms").fetchone()[0]
                 cur = c.execute(
-                    "INSERT INTO kirra_rooms(name,created_at) VALUES(?,?)",
-                    (name, int(time.time())))
+                    "INSERT INTO kirra_rooms(name,created_at,sort_order) "
+                    "VALUES(?,?,?)", (name, int(time.time()), nxt))
                 room_id = cur.lastrowid
             audit(user["username"], "kirra_room_create", name)
             return self.send_json({"ok": True, "id": room_id,
                                    "kirra_rooms": kirra_rooms_enriched()})
         m = re.match(r"^/api/cast/kirra-rooms/(\d+)/(members|play|ungroup|"
-                     r"volume|delete|rename|preset|apply|next|prev|pause|"
+                     r"volume|delete|rename|preset|apply|reorder|next|prev|pause|"
                      r"resume|stop)$", path)
         if m:
             return self.api_kirra_room(user, int(m.group(1)), m.group(2), body)
@@ -4560,17 +4574,60 @@ class Handler(BaseHTTPRequestHandler):
         members = [d for d in members if d]
         try:
             if action == "members":
-                device_id = body.get("device_id") or ""
-                if not get_device(device_id):
-                    return self.send_error_json(404, "Speaker not found")
+                if isinstance(body.get("device_ids"), list):
+                    # Bulk edit from the Edit group panel: exact member
+                    # list, in the order given (first = coordinator).
+                    wanted = [str(d) for d in body["device_ids"]
+                              if get_device(str(d))]
+                    with _db_lock, db() as c:
+                        c.execute("DELETE FROM kirra_room_members "
+                                  "WHERE room_id=?", (room_id,))
+                        for i, device_id in enumerate(wanted):
+                            c.execute("INSERT OR IGNORE INTO "
+                                      "kirra_room_members VALUES(?,?,?)",
+                                      (room_id, device_id, i))
+                else:
+                    device_id = body.get("device_id") or ""
+                    if not get_device(device_id):
+                        return self.send_error_json(404, "Speaker not found")
+                    with _db_lock, db() as c:
+                        if body.get("add", True):
+                            nxt = c.execute(
+                                "SELECT COALESCE(MAX(sort_order),-1)+1 "
+                                "FROM kirra_room_members WHERE room_id=?",
+                                (room_id,)).fetchone()[0]
+                            c.execute("INSERT OR IGNORE INTO "
+                                      "kirra_room_members VALUES(?,?,?)",
+                                      (room_id, device_id, nxt))
+                        else:
+                            c.execute("DELETE FROM kirra_room_members WHERE"
+                                      " room_id=? AND device_id=?",
+                                      (room_id, device_id))
+            elif action == "reorder":
+                # Move this group up/down the list, or a member within it.
+                direction = -1 if body.get("direction") == "up" else 1
                 with _db_lock, db() as c:
-                    if body.get("add", True):
-                        c.execute("INSERT OR IGNORE INTO kirra_room_members"
-                                  " VALUES(?,?)", (room_id, device_id))
+                    if body.get("device_id"):
+                        ids = [r[0] for r in c.execute(
+                            "SELECT device_id FROM kirra_room_members "
+                            "WHERE room_id=? ORDER BY sort_order, device_id",
+                            (room_id,))]
+                        table, key = "kirra_room_members", "device_id"
+                        target = body["device_id"]
+                        where = " AND room_id=%d" % room_id
                     else:
-                        c.execute("DELETE FROM kirra_room_members WHERE"
-                                  " room_id=? AND device_id=?",
-                                  (room_id, device_id))
+                        ids = [r[0] for r in c.execute(
+                            "SELECT id FROM kirra_rooms "
+                            "ORDER BY sort_order, preset DESC, name")]
+                        table, key, target, where = "kirra_rooms", "id", room_id, ""
+                    if target in ids:
+                        i = ids.index(target)
+                        j = i + direction
+                        if 0 <= j < len(ids):
+                            ids[i], ids[j] = ids[j], ids[i]
+                    for pos, value in enumerate(ids):
+                        c.execute("UPDATE %s SET sort_order=? WHERE %s=?"
+                                  "%s" % (table, key, where), (pos, value))
             elif action == "rename":
                 name = (body.get("name") or "").strip()
                 if not name:
