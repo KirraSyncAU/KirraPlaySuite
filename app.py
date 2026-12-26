@@ -20,7 +20,7 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.7.4"
+VERSION = "0.7.5"
 # Standalone modes (Phase 2 step 4): one codebase, four entry points.
 # KIRRAPLAY_MODE=suite (default, all three apps) | play | media | cast.
 # A single-app mode opens on that app and hides the other apps' nav;
@@ -994,6 +994,69 @@ def local_ip_toward(host):
         return ip
     except Exception:
         return "127.0.0.1"
+
+
+def library_folders(user, qs):
+    """Folder view inside one library: subfolders + tracks at a relative
+    folder, search/filter within library/folder, recursive Play All ids."""
+    try:
+        library_id = int(qs.get("library_id", ["0"])[0])
+    except ValueError:
+        return 400, {"error": "Choose a library."}
+    rel = (qs.get("folder", [""])[0] or "").strip("/")
+    if ".." in rel.split("/"):
+        return 400, {"error": "That folder is outside the library."}
+    q = (qs.get("q", [""])[0] or "").strip().lower()
+    mtype = qs.get("type", [""])[0]
+    with db() as c:
+        lib = c.execute("SELECT * FROM libraries WHERE id=?",
+                        (library_id,)).fetchone()
+        if not lib:
+            return 404, {"error": "Library not found."}
+        rows = c.execute("SELECT * FROM tracks WHERE library_id=? "
+                         "ORDER BY path", (library_id,)).fetchall()
+    root = os.path.normpath(lib["path"])
+    def rel_of(path):
+        r = os.path.relpath(path, root)
+        return "" if r == "." else r.replace(os.sep, "/")
+    def matches(row):
+        if mtype in ("audio", "video") and (row["media_type"] or "audio") != mtype:
+            return False
+        if q:
+            hay = " ".join(str(row[k] or "") for k in
+                           ("title", "artist", "album", "show", "path")).lower()
+            if q not in hay:
+                return False
+        return True
+    prefix = (rel + "/") if rel else ""
+    folders, direct, recursive = {}, [], []
+    for row in rows:
+        r = rel_of(row["path"])
+        if rel and not (r == rel or r.startswith(prefix)):
+            continue
+        if not matches(row):
+            continue
+        recursive.append(row)
+        rest = r[len(prefix):]
+        if "/" in rest:
+            name = rest.split("/")[0]
+            f = folders.setdefault(name, {"name": name,
+                "folder": prefix + name, "count": 0})
+            f["count"] += 1
+        else:
+            direct.append(row)
+    crumbs = [{"name": lib["name"], "folder": ""}]
+    parts = rel.split("/") if rel else []
+    for i, part in enumerate(parts):
+        crumbs.append({"name": part, "folder": "/".join(parts[:i+1])})
+    return 200, {"library": {"id": lib["id"], "name": lib["name"],
+                             "kind": lib["kind"]},
+                 "folder": rel, "breadcrumbs": crumbs,
+                 "folders": sorted(folders.values(), key=lambda f: f["name"].lower()),
+                 "tracks": tracks_with_state(user["id"], direct),
+                 "play_all_ids": [r["id"] for r in recursive],
+                 "play_all_tracks": tracks_with_state(user["id"], recursive),
+                 "total": len(recursive)}
 
 # --------------------------------------------------------------- playlists
 def playlist_tracks(playlist_id):
@@ -3526,6 +3589,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_home(user)
         if path == "/api/catalog":
             return self.api_catalog(user, qs)
+        if path == "/api/library-folders":
+            code, payload = library_folders(user, qs)
+            return self.send_json(payload, code)
         if path == "/api/detail":
             return self.api_detail(user, qs)
         if path == "/api/search":

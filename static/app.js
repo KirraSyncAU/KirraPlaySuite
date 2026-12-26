@@ -365,7 +365,7 @@ function openFolderPicker(mode, lib) {
   $('folderKindInput').value = (mode === 'edit' && lib && lib.kind)
     ? lib.kind : 'mixed';
   $('folderTitle').textContent = mode === 'edit'
-    ? 'Modify library' : 'Choose a music folder';
+    ? 'Edit library' : 'Choose a music folder';
   $('folderHelp').textContent = mode === 'edit'
     ? 'Rename it, change what it mostly holds, or browse to a different ' +
       'folder and select it — then it rescans. Your files are not moved ' +
@@ -884,18 +884,19 @@ document.addEventListener('click', function (e) {
   if (e.target.closest && e.target.closest('[data-add-library]')) addLibrary();
 });
 function libraryActions(lib, withScan) {
-  if (!state.user || !state.user.is_admin) return '';
+  if (!state.user) return '';
+  if (!state.user.is_admin) return '<p class="muted small">Only an admin can edit or remove libraries.</p>';
   return '<div class="row wrap" style="margin-top:.5rem">' +
     (withScan ? '<button type="button" class="btn small-btn btn-primary" data-lib-scan="' +
       esc(lib.id) + '">Scan now</button>' : '') +
-    '<button type="button" class="btn small-btn" data-lib-modify="' +
-    esc(lib.id) + '">Modify</button>' +
+    '<button type="button" class="btn small-btn" data-lib-edit="' +
+    esc(lib.id) + '">Edit</button>' +
     '<button type="button" class="btn small-btn btn-danger" data-lib-delete="' +
     esc(lib.id) + '" data-lib-name="' + esc(lib.name) + '">Remove</button></div>';
 }
-function modifyLibrary(id) {
+function editLibrary(id) {
   if (state.user && !state.user.is_admin) {
-    toast('Only an admin can modify libraries.', true); return;
+    toast('Only an admin can edit libraries.', true); return;
   }
   var lib = state.libraries.filter(function (l) {
     return String(l.id) === String(id);
@@ -921,9 +922,9 @@ function removeLibrary(btn) {
 }
 document.addEventListener('click', function (e) {
   if (!e.target.closest) return;
-  var mod = e.target.closest('[data-lib-modify]');
+  var mod = e.target.closest('[data-lib-edit]');
   var del = e.target.closest('[data-lib-delete]');
-  if (mod) modifyLibrary(mod.getAttribute('data-lib-modify'));
+  if (mod) editLibrary(mod.getAttribute('data-lib-edit'));
   if (del) removeLibrary(del);
 });
 function loadLibraries() {
@@ -937,6 +938,15 @@ function loadLibraries() {
       }).join('');
       libSel.value = cur;
     }
+    var fv = $('folderViewLibrary');
+    if (fv) {
+      var fvCur = fv.value;
+      fv.innerHTML = state.libraries.map(function (lib) {
+        return '<option value="' + esc(lib.id) + '">' + esc(lib.name) + '</option>';
+      }).join('');
+      if (fvCur) fv.value = fvCur;
+    }
+    renderCatalogLibraryActions();
     if (!state.libraries.length) {
       $('librariesList').innerHTML = '<p class="muted">No libraries yet. Add your first folder — browse and select where your movies, shows or music live.</p>' +
         '<button type="button" class="btn btn-primary" data-add-library="1">＋ Add library</button>';
@@ -1391,13 +1401,102 @@ function setMediaTab(tab) {
   $('mediaTab-search').hidden = tab !== 'search';
   $('mediaTab-folders').hidden = tab !== 'folders';
   if (tab === 'home') loadHome();
-  else if (tab === 'folders') { loadLibraries(); loadFacets(); loadTracks(true); loadPlaylists(); loadRecent(); }
+  else if (tab === 'folders') { loadLibraries().then(function () { loadFolderView(); }); loadFacets(); loadTracks(true); loadPlaylists(); loadRecent(); }
   else if (tab !== 'search') loadCatalog();
 }
 document.querySelectorAll('[data-media-tab]').forEach(function (b) {
   b.addEventListener('click', function () { setMediaTab(b.getAttribute('data-media-tab')); });
 });
+
+function renderCatalogLibraryActions() {
+  var box = $('catalogLibraryActions');
+  if (!box) return;
+  var id = $('catalogLibrary') ? $('catalogLibrary').value : '';
+  var lib = state.libraries.filter(function (l) {
+    return String(l.id) === String(id);
+  })[0];
+  box.innerHTML = lib
+    ? '<div class="row wrap"><span class="muted small">Library: <strong>' +
+      esc(lib.name) + '</strong></span>' + libraryActions(lib, true) + '</div>'
+    : (state.libraries.length
+        ? '<p class="muted small">Select a library above to edit or remove it — or use Edit / Remove on its card in Home or Folders.</p>'
+        : '');
+}
+
+/* ---------- library folder view ---------- */
+state.folderView = { folder: '', tracks: [] };
+function loadFolderView(folder) {
+  var sel = $('folderViewLibrary');
+  if (!sel || !sel.value) {
+    $('folderViewGrid').innerHTML = '<p class="muted">Add a library first, then browse it by folder here.</p>';
+    $('folderViewTracks').innerHTML = ''; $('folderViewCrumbs').innerHTML = '';
+    return Promise.resolve();
+  }
+  if (folder !== undefined) state.folderView.folder = folder;
+  var params = new URLSearchParams();
+  params.set('library_id', sel.value);
+  params.set('folder', state.folderView.folder || '');
+  if ($('folderViewSearch').value.trim()) params.set('q', $('folderViewSearch').value.trim());
+  if ($('folderViewType').value) params.set('type', $('folderViewType').value);
+  $('folderViewGrid').innerHTML = '<p class="muted">Loading folders…</p>';
+  return api('/api/library-folders?' + params.toString()).then(function (d) {
+    state.folderView.tracks = d.play_all_tracks || [];
+    state.folderView.tracks.forEach(function (tr) { trackCache[tr.id] = tr; });
+    $('folderViewCrumbs').innerHTML = (d.breadcrumbs || []).map(function (c, i) {
+      return (i ? '<span aria-hidden="true">›</span>' : '') +
+        '<button type="button" class="btn small-btn" data-folder-view="' +
+        esc(c.folder) + '">' + esc(c.name) + '</button>';
+    }).join('') + '<span class="muted small">' + d.total + ' item(s) in this folder and below</span>';
+    $('folderViewGrid').innerHTML = (d.folders || []).length
+      ? d.folders.map(function (f) {
+          return '<article class="poster-card"><div class="poster-img poster-fallback" aria-hidden="true">📁</div>' +
+            '<div class="poster-body"><div class="track-title">' + esc(f.name) + '</div>' +
+            '<div class="track-sub">' + f.count + ' item(s)</div>' +
+            '<div class="row wrap poster-actions">' +
+            '<button type="button" class="btn small-btn btn-primary" data-folder-view="' + esc(f.folder) + '">Open ›</button>' +
+            '<button type="button" class="btn small-btn" data-folder-playall="' + esc(f.folder) + '">▶ Play All</button>' +
+            '</div></div></article>';
+        }).join('')
+      : '<p class="muted">No subfolders here.</p>';
+    $('folderViewTracks').innerHTML = (d.tracks || []).length
+      ? d.tracks.map(detailRow).join('')
+      : '<p class="muted">No items directly in this folder' +
+        ($('folderViewSearch').value.trim() ? ' matching your search/filter' : '') + '.</p>';
+  }).catch(function (err) {
+    $('folderViewGrid').innerHTML = '<p class="error-text">' + esc(err.message) + '</p>';
+  });
+}
+document.addEventListener('click', function (e) {
+  if (!e.target.closest) return;
+  var open = e.target.closest('[data-folder-view]');
+  var playAll = e.target.closest('[data-folder-playall]');
+  if (playAll) {
+    loadFolderView(playAll.getAttribute('data-folder-playall')).then(function () {
+      playTracks(state.folderView.tracks, false);
+    });
+  } else if (open) loadFolderView(open.getAttribute('data-folder-view'));
+});
+['folderViewLibrary', 'folderViewType'].forEach(function (id) {
+  var el = $(id);
+  if (el) el.addEventListener('change', function () {
+    if (id === 'folderViewLibrary') state.folderView.folder = '';
+    loadFolderView();
+  });
+});
+var folderViewDebounce = null;
+if ($('folderViewSearch')) $('folderViewSearch').addEventListener('input', function () {
+  clearTimeout(folderViewDebounce);
+  folderViewDebounce = setTimeout(loadFolderView, 350);
+});
+if ($('folderViewPlayAll')) $('folderViewPlayAll').addEventListener('click', function () {
+  playTracks(state.folderView.tracks, false);
+});
+if ($('folderViewShuffleAll')) $('folderViewShuffleAll').addEventListener('click', function () {
+  playTracks(shuffled(state.folderView.tracks), false);
+});
+
 function loadCatalog() {
+  renderCatalogLibraryActions();
   var params = new URLSearchParams();
   params.set('kind', state.mediaTab);
   if ($('catalogSearch').value.trim()) params.set('q', $('catalogSearch').value.trim());

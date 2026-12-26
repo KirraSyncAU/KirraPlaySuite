@@ -202,8 +202,11 @@ class LibraryModifyTest(unittest.TestCase):
         js = open(os.path.join(ROOT, "static/app.js")).read()
         self.assertIn("folderSaveOnlyBtn", html)
         self.assertIn("Save name &amp; type only", html)
-        for marker in ("data-lib-modify", "data-lib-delete", "Modify",
-                       "Remove", "modifyLibrary", "removeLibrary",
+        for marker in ("data-lib-edit", "data-lib-delete", ">Edit</button>",
+                       "Remove", "editLibrary", "removeLibrary",
+                       "catalogLibraryActions", "renderCatalogLibraryActions",
+                       "Only an admin can edit or remove libraries",
+                       "Edit library",
                        "libraryActions", "openFolderPicker('edit'",
                        "method: 'PUT'", "method: 'DELETE'",
                        "Your files will NOT be deleted",

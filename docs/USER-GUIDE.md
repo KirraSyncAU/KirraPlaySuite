@@ -41,7 +41,7 @@ your own network. Online metadata lookup is off by default.
   password into KirraPlay Suite, stored in a credential vault) is designed
   and documented, but **not yet built**. We say that plainly rather than
   pretend: for now, mounted paths are the way.
-- Each library card has **Modify** and **Remove** (admin only). Modify
+- Each library card has **Edit** and **Remove** (admin only). Edit
   renames the library, changes what it mostly holds (mixed / music /
   movies / shows), or points it at a different folder chosen with the
   browse-and-select picker, then rescans; tracks found at the same place

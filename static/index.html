@@ -289,6 +289,7 @@
           <div class="row wrap"><p id="catalogTotal" class="muted grow"></p>
             <button type="button" class="btn btn-primary" id="catalogPlayAll">▶ Play all</button>
             <button type="button" class="btn" id="catalogShuffleAll">⇄ Shuffle all</button></div>
+          <div id="catalogLibraryActions"></div>
           <div id="catalogGrid" class="poster-grid"><p class="muted">Loading…</p></div>
         </div>
       </div>
@@ -305,6 +306,22 @@
         <div class="row space-between wrap"><h2>Media folders</h2><button id="addLibraryBtn" class="btn btn-primary" type="button">＋ Add library</button></div>
         <p class="muted small">Browse and select — never type a path. Choose what the folder mostly holds (music, movies, shows, or mixed) so it lands in the right section. Scanning shows progress and lists any file that could not be read.</p>
         <div id="librariesList"><p class="muted">Loading folders…</p></div>
+      </div>
+
+
+      <div class="card">
+        <h2>Browse by folder</h2>
+        <p class="muted small">Walk a library exactly as its folders are laid out. Search and filter inside the library/folder, or Play All of a folder including subfolders.</p>
+        <div class="filters">
+          <label>Library <select id="folderViewLibrary"></select></label>
+          <label class="grow">Search in this library/folder <input id="folderViewSearch" type="search" placeholder="Title, artist, album, show or file…"></label>
+          <label>Type <select id="folderViewType"><option value="">All</option><option value="audio">Music</option><option value="video">Video</option></select></label>
+          <button type="button" class="btn btn-primary" id="folderViewPlayAll">▶ Play All folder</button>
+          <button type="button" class="btn" id="folderViewShuffleAll">⇄ Shuffle folder</button>
+        </div>
+        <p id="folderViewCrumbs" class="row wrap"></p>
+        <div id="folderViewGrid" class="poster-grid"><p class="muted">Choose a library.</p></div>
+        <div id="folderViewTracks" class="track-list"></div>
       </div>
 
       <div class="card">
@@ -441,7 +458,7 @@
         <h2>Browse your library</h2>
         <p><strong>KirraMedia → Home</strong> shows Continue watching/listening with your progress, Recently added, and your favourites. <strong>Movies, Shows, Albums and Artists</strong> are poster walls — tap a poster for details, episodes or tracks, then play or queue. ♥ marks a favourite; ✓ marks watched/played; both are per user, so everyone keeps their own place. Search covers everything at once.</p>
         <h2>Add your music</h2>
-        <p>Go to <strong>KirraMedia → ＋ Add library</strong> and browse to a folder on this machine or NAS — you never type a path. Tap <strong>Scan now</strong> and watch the progress; files that could not be read are listed with the reason. Add as many libraries as you like. Each library card has <strong>Modify</strong> (rename, change type, or browse to a different folder, then rescan) and <strong>Remove</strong> — removing a library never deletes your files, only its entry and indexed tracks.</p>
+        <p>Go to <strong>KirraMedia → ＋ Add library</strong> and browse to a folder on this machine or NAS — you never type a path. Tap <strong>Scan now</strong> and watch the progress; files that could not be read are listed with the reason. Add as many libraries as you like. Each library card has <strong>Edit</strong> (rename, change type, or browse to a different folder, then rescan) and <strong>Remove</strong> — removing a library never deletes your files, only its entry and indexed tracks.</p>
         <h2>Play in this app</h2>
         <p>In <strong>KirraMedia</strong>, tap ▶ on any track, or add tracks to the queue. In <strong>KirraPlay</strong> you can also open audio files from this device, drag &amp; drop them onto the page, or open an open stream URL. Recently played tracks remember where you stopped, so Resume picks up mid-track.</p>
         <h2>Watch video</h2>
