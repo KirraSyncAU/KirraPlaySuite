@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.2 — Modify / Remove library
+
+- Every KirraMedia library card (Home and Media folders) now has
+  **Modify** and **Remove** for admins. Modify renames, re-types
+  (mixed/music/movies/shows) or re-points the library at a folder
+  chosen browse-and-select, then rescans; tracks at the same relative
+  path in the new folder keep favourites/resume/playlists.
+- Remove asks first, in plain words: files are NOT deleted — only the
+  library entry and its indexed tracks/state are cleaned.
+  `PUT/DELETE /api/libraries/<id>` (admin). Shell v14.
+
 ## 0.7.1 — SVG icons, JS-runtime status, KirraCast subnet scan
 
 - App icons ship as SVG (icon-play/media/cast/suite.svg) and

@@ -41,8 +41,14 @@ your own network. Online metadata lookup is off by default.
   password into KirraPlay Suite, stored in a credential vault) is designed
   and documented, but **not yet built**. We say that plainly rather than
   pretend: for now, mounted paths are the way.
-- Removing a folder from the library does not delete your music files. It
-  only removes them from the catalogue.
+- Each library card has **Modify** and **Remove** (admin only). Modify
+  renames the library, changes what it mostly holds (mixed / music /
+  movies / shows), or points it at a different folder chosen with the
+  browse-and-select picker, then rescans; tracks found at the same place
+  in the new folder keep their favourites and resume points.
+- Removing a library does not delete your files. It only removes the
+  library entry and its indexed tracks, favourites and resume points
+  from the catalogue.
 
 ## Scanning
 

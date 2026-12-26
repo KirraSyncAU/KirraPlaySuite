@@ -20,7 +20,7 @@ import urllib.parse, urllib.request, xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = "0.7.1"
+VERSION = "0.7.2"
 # Standalone modes (Phase 2 step 4): one codebase, four entry points.
 # KIRRAPLAY_MODE=suite (default, all three apps) | play | media | cast.
 # A single-app mode opens on that app and hides the other apps' nav;
@@ -698,6 +698,103 @@ def find_folder_art(media_path):
     return ""
 
 # --------------------------------------------------------------- libraries
+LIBRARY_KINDS = ("mixed", "music", "movies", "shows")
+
+def _cleanup_track_rows(c, track_ids):
+    """Drop indexed state for tracks being un-indexed. Files on disk are
+    never touched — this only cleans KirraMedia's own database rows."""
+    ids = [(int(t),) for t in track_ids]
+    if not ids:
+        return
+    c.executemany("DELETE FROM user_state WHERE track_id=?", ids)
+    c.executemany("DELETE FROM progress WHERE track_id=?", ids)
+    c.executemany("DELETE FROM playlist_tracks WHERE track_id=?", ids)
+    c.executemany("DELETE FROM tracks WHERE id=?", ids)
+
+def modify_library(library_id, body):
+    """Rename / re-type / re-point a library. Returns (status, payload).
+    A folder change remaps indexed tracks that exist at the same relative
+    path in the new folder (keeping favourites/resume/playlists); tracks
+    with no counterpart are un-indexed. Caller rescans afterwards."""
+    body = body or {}
+    name = kind = lib_path = None
+    if "name" in body:
+        name = (body.get("name") or "").strip()
+        if not name:
+            return 400, {"error": "Give the library a name"}
+    if "kind" in body:
+        kind = body.get("kind")
+        if kind not in LIBRARY_KINDS:
+            return 400, {"error": "Library type must be mixed, music, "
+                                  "movies or shows"}
+    if "path" in body:
+        lib_path = os.path.normpath(body.get("path") or "")
+        if not os.path.isdir(lib_path):
+            return 400, {"error": "That folder is not reachable — pick it "
+                                  "with the folder browser"}
+    remapped = removed = 0
+    with _db_lock, db() as c:
+        lib = c.execute("SELECT * FROM libraries WHERE id=?",
+                        (library_id,)).fetchone()
+        if not lib:
+            return 404, {"error": "Library not found"}
+        new_name = name if name is not None else lib["name"]
+        new_kind = kind if kind is not None else (lib["kind"] or "mixed")
+        new_path = lib_path if lib_path is not None else lib["path"]
+        path_changed = new_path != lib["path"]
+        if path_changed and c.execute(
+                "SELECT id FROM libraries WHERE path=? AND id<>?",
+                (new_path, library_id)).fetchone():
+            return 409, {"error": "That folder is already a library"}
+        if path_changed:
+            taken = {r[0] for r in c.execute(
+                "SELECT path FROM tracks WHERE library_id<>?", (library_id,))}
+            gone = []
+            for t in c.execute("SELECT id,path,art_path FROM tracks "
+                               "WHERE library_id=?", (library_id,)).fetchall():
+                rel = os.path.relpath(t["path"], lib["path"])
+                candidate = os.path.join(new_path, rel)
+                if rel.startswith("..") or candidate in taken or \
+                        not os.path.isfile(candidate):
+                    gone.append(t["id"])
+                    continue
+                art = t["art_path"] or ""
+                if art:
+                    art_rel = os.path.relpath(art, lib["path"])
+                    art = "" if art_rel.startswith("..") else \
+                        os.path.join(new_path, art_rel)
+                c.execute("UPDATE tracks SET path=?,art_path=? WHERE id=?",
+                          (candidate, art, t["id"]))
+                taken.add(candidate)
+                remapped += 1
+            _cleanup_track_rows(c, gone)
+            removed = len(gone)
+        c.execute("UPDATE libraries SET name=?,kind=?,path=?,last_scan=? "
+                  "WHERE id=?",
+                  (new_name, new_kind, new_path,
+                   0 if path_changed else lib["last_scan"], library_id))
+    return 200, {"id": library_id, "name": new_name, "kind": new_kind,
+                 "path": new_path, "path_changed": path_changed,
+                 "tracks_remapped": remapped, "tracks_removed": removed}
+
+def remove_library(library_id):
+    """Remove a library entry and its indexed tracks/state. The media
+    files themselves are NOT deleted. Returns (status, payload)."""
+    with _db_lock, db() as c:
+        lib = c.execute("SELECT * FROM libraries WHERE id=?",
+                        (library_id,)).fetchone()
+        if not lib:
+            return 404, {"error": "Library not found"}
+        ids = [r[0] for r in c.execute(
+            "SELECT id FROM tracks WHERE library_id=?", (library_id,))]
+        _cleanup_track_rows(c, ids)
+        c.execute("UPDATE downloads SET library_id=0 WHERE library_id=?",
+                  (library_id,))
+        c.execute("DELETE FROM libraries WHERE id=?", (library_id,))
+    return 200, {"ok": True, "id": library_id, "name": lib["name"],
+                 "removed_tracks": len(ids), "files_deleted": False,
+                 "message": "Library removed. Your files were not deleted."}
+
 _scans = {}
 _scans_lock = threading.Lock()
 
@@ -4421,6 +4518,16 @@ class Handler(BaseHTTPRequestHandler):
         user = self.require_user()
         if not user:
             return
+        m = re.match(r"^/api/libraries/(\d+)$", path)
+        if m:
+            if not self.require_admin():
+                return
+            status, payload = modify_library(int(m.group(1)), body)
+            if status == 200:
+                audit(user["username"], "library_modified",
+                      "%s -> %s" % (payload["name"], payload["path"]))
+                return self.send_json(payload)
+            return self.send_error_json(status, payload["error"])
         m = re.match(r"^/api/playlists/(\d+)$", path)
         if m:
             pl = self.own_playlist(user, int(m.group(1)))
@@ -4453,11 +4560,11 @@ class Handler(BaseHTTPRequestHandler):
         if m:
             if not self.require_admin():
                 return
-            with _db_lock, db() as c:
-                c.execute("DELETE FROM tracks WHERE library_id=?",
-                          (int(m.group(1)),))
-                c.execute("DELETE FROM libraries WHERE id=?", (int(m.group(1)),))
-            return self.send_json({"ok": True})
+            status, payload = remove_library(int(m.group(1)))
+            if status == 200:
+                audit(user["username"], "library_removed", payload["name"])
+                return self.send_json(payload)
+            return self.send_error_json(status, payload["error"])
         m = re.match(r"^/api/playlists/(\d+)$", path)
         if m:
             pl = self.own_playlist(user, int(m.group(1)))

@@ -26,7 +26,7 @@ var state = {
   diagnostics: [],
   diagnosticsDetail: null,
   castTimer: null,
-  folder: { path: '', parent: null, mode: 'library', selected: '' },
+  folder: { path: '', parent: null, mode: 'library', selected: '', editId: null },
   pendingPlaylistTrack: null,
   playOn: null,       // {trackIds:[], title, startIndex}
   lastProgressSent: 0,
@@ -355,12 +355,26 @@ function refreshStatusThenEnter() {
 }
 
 /* ---------- folder picker (browse only — never type a path) ---------- */
-function openFolderPicker(mode) {
+function openFolderPicker(mode, lib) {
   if (!state.user) { showLogin('Please sign in first — your session is not active.'); return; }
   state.folder.mode = mode;
-  $('folderNameInput').value = mode === 'wizard' ? 'Music' : '';
+  state.folder.editId = (mode === 'edit' && lib) ? lib.id : null;
+  $('folderNameInput').value = mode === 'wizard' ? 'Music'
+    : (mode === 'edit' && lib ? lib.name : '');
+  $('folderKindInput').value = (mode === 'edit' && lib && lib.kind)
+    ? lib.kind : 'mixed';
+  $('folderTitle').textContent = mode === 'edit'
+    ? 'Modify library' : 'Choose a music folder';
+  $('folderHelp').textContent = mode === 'edit'
+    ? 'Rename it, change what it mostly holds, or browse to a different ' +
+      'folder and select it — then it rescans. Your files are not moved ' +
+      'or deleted.'
+    : 'Tap a folder to open it, then choose it. No typing paths.';
+  $('folderSelectBtn').textContent = mode === 'edit'
+    ? 'Save with this folder & rescan' : 'Select this folder';
+  $('folderSaveOnlyBtn').hidden = mode !== 'edit';
   $('folderModal').hidden = false;
-  browseFolder('');
+  browseFolder(mode === 'edit' && lib ? lib.path : '');
 }
 function closeFolderPicker() { $('folderModal').hidden = true; }
 $('folderCloseBtn').addEventListener('click', closeFolderPicker);
@@ -406,7 +420,28 @@ $('folderUpBtn').addEventListener('click', function () {
 $('folderSelectBtn').addEventListener('click', function () {
   if (state.folder.path) chooseFolder(state.folder.path, '');
 });
+function saveLibraryEdit(path) {
+  var id = state.folder.editId;
+  var name = $('folderNameInput').value.trim();
+  if (!id) return;
+  if (!name) { toast('Give the library a name.', true); return; }
+  var body = { name: name, kind: $('folderKindInput').value };
+  if (path) body.path = path;
+  closeFolderPicker();
+  api('/api/libraries/' + encodeURIComponent(id), { method: 'PUT', body: body })
+    .then(function (lib) {
+      toast('Library “' + lib.name + '” updated. Rescanning…');
+      return loadLibraries().then(function () { return ytLoadLibraries(); })
+        .then(function () { return scanLibrary(lib.id); })
+        .then(function () { loadHome(); });
+    })
+    .catch(function (err) { toast(err.message, true); });
+}
+$('folderSaveOnlyBtn').addEventListener('click', function () {
+  saveLibraryEdit(null);
+});
 function chooseFolder(path, suggestedName) {
+  if (state.folder.mode === 'edit') { saveLibraryEdit(path); return; }
   var name = $('folderNameInput').value.trim() || suggestedName || 'Music';
   closeFolderPicker();
   if (state.folder.mode === 'wizard') {
@@ -831,6 +866,49 @@ function addLibrary() {
 document.addEventListener('click', function (e) {
   if (e.target.closest && e.target.closest('[data-add-library]')) addLibrary();
 });
+function libraryActions(lib, withScan) {
+  if (!state.user || !state.user.is_admin) return '';
+  return '<div class="row wrap" style="margin-top:.5rem">' +
+    (withScan ? '<button type="button" class="btn small-btn btn-primary" data-lib-scan="' +
+      esc(lib.id) + '">Scan now</button>' : '') +
+    '<button type="button" class="btn small-btn" data-lib-modify="' +
+    esc(lib.id) + '">Modify</button>' +
+    '<button type="button" class="btn small-btn btn-danger" data-lib-delete="' +
+    esc(lib.id) + '" data-lib-name="' + esc(lib.name) + '">Remove</button></div>';
+}
+function modifyLibrary(id) {
+  if (state.user && !state.user.is_admin) {
+    toast('Only an admin can modify libraries.', true); return;
+  }
+  var lib = state.libraries.filter(function (l) {
+    return String(l.id) === String(id);
+  })[0];
+  if (!lib) { toast('Library not found — refresh and try again.', true); return; }
+  openFolderPicker('edit', lib);
+}
+function removeLibrary(btn) {
+  var name = btn.getAttribute('data-lib-name');
+  if (!window.confirm('Remove library “' + name + '” from KirraMedia?\n\n' +
+      'Your files will NOT be deleted. Only this library entry and its ' +
+      'indexed tracks, favourites and resume points are removed.')) return;
+  var done = busy(btn, 'Removing…');
+  api('/api/libraries/' + encodeURIComponent(btn.getAttribute('data-lib-delete')),
+      { method: 'DELETE' })
+    .then(function () {
+      toast('Library removed. Your files were not deleted.');
+      return loadLibraries().then(function () { return ytLoadLibraries(); })
+        .then(function () { loadTracks(true); loadFacets(); loadHome(); });
+    })
+    .catch(function (err) { toast(err.message, true); })
+    .then(done);
+}
+document.addEventListener('click', function (e) {
+  if (!e.target.closest) return;
+  var mod = e.target.closest('[data-lib-modify]');
+  var del = e.target.closest('[data-lib-delete]');
+  if (mod) modifyLibrary(mod.getAttribute('data-lib-modify'));
+  if (del) removeLibrary(del);
+});
 function loadLibraries() {
   return api('/api/libraries').then(function (libs) {
     state.libraries = Array.isArray(libs) ? libs : (libs.libraries || []);
@@ -854,9 +932,7 @@ function loadLibraries() {
         '<span class="badge">' + (lib.movie_count || 0) + ' movies · ' + (lib.episode_count || 0) + ' episodes · ' + (lib.song_count || 0) + ' songs</span></div>' +
         '<div class="path">' + esc(lib.path) + '</div>' +
         '<div class="muted small">Last scan: ' + esc(fmtDate(lib.last_scan)) + '</div>' +
-        '<div class="row wrap" style="margin-top:.5rem">' +
-        '<button type="button" class="btn small-btn btn-primary" data-lib-scan="' + esc(lib.id) + '">Scan now</button>' +
-        '<button type="button" class="btn small-btn btn-danger" data-lib-delete="' + esc(lib.id) + '" data-lib-name="' + esc(lib.name) + '">Remove folder</button></div>' +
+        libraryActions(lib, true) +
         '<div class="scan-box" id="scan-box-' + esc(lib.id) + '" hidden>' +
         '<p data-scan-status>Scanning…</p>' +
         '<div class="progress" role="progressbar" aria-label="Scan progress"><div class="progress-bar indeterminate" data-scan-bar></div></div>' +
@@ -867,17 +943,7 @@ function loadLibraries() {
 }
 $('librariesList').addEventListener('click', function (e) {
   var scan = e.target.closest('[data-lib-scan]');
-  var del = e.target.closest('[data-lib-delete]');
   if (scan) scanLibrary(scan.getAttribute('data-lib-scan'));
-  if (del) {
-    var name = del.getAttribute('data-lib-name');
-    if (!window.confirm('Remove folder “' + name + '” from KirraMedia? Your music files are not deleted.')) return;
-    var done = busy(del, 'Removing…');
-    api('/api/libraries/' + encodeURIComponent(del.getAttribute('data-lib-delete')), { method: 'DELETE' })
-      .then(function () { toast('Folder removed. Your files were not deleted.'); loadLibraries(); loadTracks(true); loadFacets(); })
-      .catch(function (err) { toast(err.message, true); })
-      .then(done);
-  }
 });
 function scanLibrary(id) {
   var box = $('scan-box-' + id);
@@ -1283,7 +1349,9 @@ function loadHome() {
         return '<div class="library-row"><strong>' + esc(lib.name) + '</strong> ' +
           '<span class="badge">' + esc(lib.kind || 'mixed') + '</span> ' +
           '<span class="muted small">' + (lib.movie_count || 0) + ' movies · ' +
-          (lib.episode_count || 0) + ' episodes · ' + (lib.song_count || 0) + ' songs</span></div>';
+          (lib.episode_count || 0) + ' episodes · ' + (lib.song_count || 0) + ' songs</span>' +
+          '<div class="path">' + esc(lib.path || '') + '</div>' +
+          libraryActions(lib, false) + '</div>';
       }).join('') : '<p class="muted">No libraries yet — add your first folder to fill KirraMedia.</p>' +
         '<button type="button" class="btn btn-primary" data-add-library="1">＋ Add library</button>');
   }).catch(function (err) {
