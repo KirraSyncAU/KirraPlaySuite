@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Product-name audit: media-client API compatibility is now described in plain Kirra terms (docs/MEDIA-CLIENT-API.md, with the API origin credited plainly there); no other product's name is used as branding, comparison or style.
+
 ## 0.7.7
 - Help → About standard (Rasel, 30 Dec 2026; build 0.7.7+20261230, shell v19): About inside Help (no separate tab) with version/build, mode-aware GitHub repo + KirraSyncAU org, releases/updates, changelog, issue link, credit (founder/concept/project management Rasel Mahmud; developers Ashi + Arizrah), MIT, KirraSyncAU@gmail.com, 📋 Copy system info (no secrets); small header/footer version click opens Help → About. `app.py --about` and mock renderer `--about` print the same. Synced to KirraPlay/KirraMedia/KirraCast repos.
 - KirraCast Edit group: after creating a room/group, **✎ Edit group** renames it and adds/removes members from a checkbox list (newly scanned devices included, online/offline + coordinator shown), ↑↓ reorders members and groups, ★ preset and delete in the ⋮ menu; group list shows member names, count and online status. Order is saved (first member = coordinator). Shell v18.
@@ -62,15 +65,14 @@
   will use for challenge checks; KirraNAS bundle installs
   yt-dlp + deno/node + ffmpeg (Docker and native).
 
-## 0.7.0 — Jellyfin-compatible API layer for KirraMedia
+## 0.7.0 — Media-client API layer for KirraMedia
 
-- Media-client apps that speak the Jellyfin client API can sign in
-  with KirraPlay accounts, browse libraries/movies/episodes/music,
+- Media-client apps that speak the common media-client API can sign
+  in with KirraPlay accounts, browse libraries/movies/episodes/music,
   search, view artwork, direct-play with Range seeking, and sync
-  resume/favourites/watched with the web app. Reference only, no
-  branding/fork; honest limits in docs/JELLYFIN-COMPAT.md (direct
-  play only, no transcoding profiles/Live TV/plugins, not yet
-  tested against real client apps).
+  resume/favourites/watched with the web app. Honest limits in
+  docs/MEDIA-CLIENT-API.md (direct play only, no transcoding
+  profiles/Live TV/plugins, not yet tested against real client apps).
 
 ## 0.6.1 — YouTube playback/download fixes, Add library
 

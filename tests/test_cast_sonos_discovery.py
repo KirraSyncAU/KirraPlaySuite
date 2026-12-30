@@ -89,8 +89,8 @@ class ScanTargetsAndTv(unittest.TestCase):
 
     def test_tv_description_candidates(self):
         ports = {(p, path) for p, path in app.DESCRIPTION_CANDIDATES}
-        self.assertIn((9197, "/dmr"), ports)          # Samsung-style
-        self.assertIn((55000, "/nrc/ddd.xml"), ports)  # Panasonic-style
+        self.assertIn((9197, "/dmr"), ports)          # TV description port
+        self.assertIn((55000, "/nrc/ddd.xml"), ports)  # TV description port
         self.assertIn((1400, "/xml/device_description.xml"), ports)  # Sonos
 
     def test_ui_examples(self):

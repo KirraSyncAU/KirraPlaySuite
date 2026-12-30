@@ -1379,7 +1379,7 @@ MAX_SCAN_HOSTS = 4096
 MAX_SCAN_SUBNETS = 16
 DESCRIPTION_CANDIDATES = [
     # Speakers first, then common TV DLNA description addresses
-    # (Samsung/LG/Sony/Panasonic/Philips/Android-TV style endpoints).
+    # (common TV-vendor DLNA description endpoints).
     (1400, "/xml/device_description.xml"), (9197, "/dmr"),
     (7676, "/description.xml"), (7676, "/smp_2_"),
     (8080, "/description.xml"), (55000, "/nrc/ddd.xml"),
@@ -2759,11 +2759,12 @@ def ensure_download_worker():
     _download_wake.set()
 
 
-# ------------------------------------------- Jellyfin-compatible API layer
+# ------------------------------------------- Media-client API layer
 # Compatibility layer so existing media-client apps that speak the
-# Jellyfin client API can browse/play a KirraMedia library. Reference
-# only: this is KirraMedia, not that project — no branding, no fork,
-# upstream credited in docs/JELLYFIN-COMPAT.md with honest limits.
+# common media-client API can browse/play a KirraMedia library.
+# KirraMedia is its own project with its own name and branding; the
+# API origin is credited plainly, with honest limits, in the
+# KirraPlaySuite docs/MEDIA-CLIENT-API.md.
 # Auth reuses KirraPlay accounts/sessions (token = session token).
 import uuid as _uuid
 _JF_NS = _uuid.UUID("6b697272-612d-4d65-6469-612d73756974")  # "kirra-media-suit"
@@ -3020,7 +3021,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
     def jf_route(self, path, qs, method):
-        """Jellyfin-compatible client API (see docs/JELLYFIN-COMPAT.md).
+        """Media-client API compatibility layer (see the KirraPlaySuite
+        docs/MEDIA-CLIENT-API.md).
         Returns True when handled. Paths are case-insensitive, as real
         clients vary. KirraMedia branding throughout."""
         low = path.lower().rstrip("/") or "/"
@@ -3062,7 +3064,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_error_json(401, "Invalid username or password")
                 return True
             token = new_session(user["id"])
-            audit(username, "jellyfin_compat_login")
+            audit(username, "media_client_login")
             self.send_json({
                 "User": jf_user_dto(user), "AccessToken": token,
                 "ServerId": jf_server_id(),

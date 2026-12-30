@@ -98,16 +98,15 @@ nothing is installed silently. Only download content you have the right
 to keep; private, age-restricted, region-blocked or DRM-protected
 videos cannot be fetched and are never bypassed.
 
-## Media-client apps (Jellyfin-compatible API)
+## Media-client apps
 
-KirraMedia includes a Jellyfin-compatible client API layer: point a
+KirraMedia includes a media-client API compatibility layer: point a
 compatible media-client app at the Suite address and sign in with a
 KirraPlay app user to browse and direct-play your library, with
-resume/favourites/watched shared with the web app. It is a
-compatibility layer, not that project — see
-[docs/JELLYFIN-COMPAT.md](docs/JELLYFIN-COMPAT.md) for supported
-endpoints and honest limits (direct play only; not yet tested
-against real client apps).
+resume/favourites/watched shared with the web app. See
+[docs/MEDIA-CLIENT-API.md](docs/MEDIA-CLIENT-API.md) for supported
+endpoints, the plain API-origin credit, and honest limits (direct
+play only; not yet tested against real client apps).
 
 ## Honest limits — please read
 
