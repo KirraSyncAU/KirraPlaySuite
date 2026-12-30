@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.7
+- Help → About standard (Rasel, 30 Dec 2026; build 0.7.7+20261230, shell v19): About inside Help (no separate tab) with version/build, mode-aware GitHub repo + KirraSyncAU org, releases/updates, changelog, issue link, credit (founder/concept/project management Rasel Mahmud; developers Ashi + Arizrah), MIT, KirraSyncAU@gmail.com, 📋 Copy system info (no secrets); small header/footer version click opens Help → About. `app.py --about` and mock renderer `--about` print the same. Synced to KirraPlay/KirraMedia/KirraCast repos.
 - KirraCast Edit group: after creating a room/group, **✎ Edit group** renames it and adds/removes members from a checkbox list (newly scanned devices included, online/offline + coordinator shown), ↑↓ reorders members and groups, ★ preset and delete in the ⋮ menu; group list shows member names, count and online status. Order is saved (first member = coordinator). Shell v18.
 
 ## 0.7.6

@@ -28,6 +28,7 @@
     <button type="button" class="nav-btn" data-area="help"><span class="help-mark" aria-hidden="true">?</span> Help</button>
   </nav>
   <div class="top-actions">
+    <button type="button" id="versionChip" class="version-chip" title="Help → About">v0.7.7</button>
     <span id="userChip" class="user-chip" hidden></span>
     <button id="themeToggle" class="icon-btn" type="button" aria-label="Toggle light or dark theme" title="Light / dark theme">◐</button>
     <button id="logoutBtn" class="btn btn-ghost" type="button" hidden>Sign out</button>
@@ -494,18 +495,34 @@
           <li id="ffmpegStatus">Checking audio conversion (FFmpeg) status…</li>
           <li id="versionStatus"></li>
         </ul>
-        <h2>About</h2>
-        <p>KirraPlay Suite — KirraPlay, KirraMedia and KirraCast in one bundle by KirraSyncAU.<br>
+        <h2 id="about">⭐ About <span id="aboutAppName">KirraPlay Suite</span></h2>
+        <p><strong id="aboutAppName2">KirraPlay Suite</strong> by
+        <a href="https://github.com/KirraSyncAU" target="_blank" rel="noopener">KirraSyncAU</a> —
+        KirraPlay, KirraMedia and KirraCast in one bundle.<br>
+        Version <strong id="aboutVersion">0.7.7</strong> · build <span id="aboutBuild">0.7.7+20261230</span><br>
         Concept, idea, product vision and project management — <strong>Rasel Mahmud</strong> (founder, KirraSyncAU).<br>
         Developers — <strong>Ashi</strong> and <strong>Arizrah</strong>, on his team.<br>
+        Licence: <strong>MIT</strong> · Copyright contact:
+        <a href="mailto:KirraSyncAU@gmail.com">KirraSyncAU@gmail.com</a><br>
         No subscription. No cloud account required.</p>
+        <ul class="about-links">
+          <li><a id="aboutRepoLink" href="https://github.com/KirraSyncAU/KirraPlaySuite" target="_blank" rel="noopener">GitHub repository</a>
+              (<a href="https://github.com/KirraSyncAU" target="_blank" rel="noopener">KirraSyncAU organisation</a>)</li>
+          <li><a id="aboutReleasesLink" href="https://github.com/KirraSyncAU/KirraPlaySuite/releases" target="_blank" rel="noopener">Releases / updates</a></li>
+          <li><a id="aboutChangelogLink" href="https://github.com/KirraSyncAU/KirraPlaySuite/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a></li>
+          <li><a id="aboutIssuesLink" href="https://github.com/KirraSyncAU/KirraPlaySuite/issues" target="_blank" rel="noopener">Report an issue</a></li>
+        </ul>
+        <p><button type="button" class="btn" id="copySysInfoBtn">📋 Copy system info</button>
+        <span class="muted">Copies app, version, build and browser details only — no passwords, tokens or secrets. Paste it into an issue report.</span></p>
+        <textarea id="sysInfoBox" rows="6" readonly hidden aria-label="System info (no secrets)"></textarea>
       </div>
     </section>
   </div>
 </main>
 
 <footer class="footer">
-  <p><strong>KirraPlay Suite</strong> by KirraSyncAU · Concept, idea, product vision and project management — Rasel Mahmud (founder) · Developers Ashi and Arizrah · No subscription</p>
+  <p><strong>KirraPlay Suite</strong> by KirraSyncAU · Concept, idea, product vision and project management — Rasel Mahmud (founder) · Developers Ashi and Arizrah · No subscription<br>
+  <button type="button" id="footerVersion" class="version-link" title="Help → About">KirraPlay Suite v0.7.7 · KirraSyncAU</button></p>
 </footer>
 
 <!-- Folder picker -->

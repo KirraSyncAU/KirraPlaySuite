@@ -21,6 +21,33 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 VERSION = "0.7.7"
+BUILD = "0.7.7+20261230"
+# Help -> About standard (Rasel, 30 Dec 2026): no separate About tab;
+# About lives inside Help, mode-aware (standalone play/media/cast modes
+# name their own app and repo; suite mode names KirraPlaySuite).
+MODE_REPOS = {"suite": "KirraPlaySuite", "play": "KirraPlay",
+              "media": "KirraMedia", "cast": "KirraCast"}
+ORG = "KirraSyncAU"
+CONTACT = "KirraSyncAU@gmail.com"
+
+
+def about_info():
+    """Help -> About details for the running mode. No secrets, ever."""
+    repo = MODE_REPOS.get(MODE, "KirraPlaySuite")
+    base = "https://github.com/KirraSyncAU/" + repo
+    return {
+        "app": APP_NAME, "version": VERSION, "build": BUILD,
+        "mode": MODE, "repo": repo, "repo_url": base,
+        "org": ORG, "org_url": "https://github.com/KirraSyncAU",
+        "releases_url": base + "/releases",
+        "changelog_url": base + "/blob/main/CHANGELOG.md",
+        "issues_url": base + "/issues",
+        "licence": "MIT", "contact": CONTACT,
+        "credit": ("Concept, idea, product vision and project "
+                   "management \u2014 Rasel Mahmud (founder, "
+                   "KirraSyncAU). Developers: Ashi and Arizrah."),
+    }
+
 # Standalone modes (Phase 2 step 4): one codebase, four entry points.
 # KIRRAPLAY_MODE=suite (default, all three apps) | play | media | cast.
 # A single-app mode opens on that app and hides the other apps' nav;
@@ -3628,7 +3655,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/status":
             user = self.current_user()
             return self.send_json({
-                "app": APP_NAME, "version": VERSION,
+                "app": APP_NAME, "version": VERSION, "build": BUILD,
+                "about": about_info(),
                 "mode": MODE, "areas": MODE_AREAS,
                 "default_area": DEFAULT_AREA,
                 "needs_setup": user_count() == 0,
@@ -4927,6 +4955,8 @@ def main():
     parser.add_argument("--port", type=int,
                         default=int(os.environ.get("KIRRAPLAY_PORT", "8771")))
     parser.add_argument("--host", default=os.environ.get("KIRRAPLAY_HOST", "0.0.0.0"))
+    parser.add_argument("--about", action="store_true",
+                        help="print Help -> About details and exit")
     parser.add_argument("--mode", choices=sorted(MODES), default=MODE,
                         help="suite (default) or a standalone app: "
                              "play, media or cast")
@@ -4935,6 +4965,19 @@ def main():
         globals()["MODE"] = args.mode
         globals()["APP_NAME"], globals()["MODE_AREAS"] = MODES[args.mode]
         globals()["DEFAULT_AREA"] = MODE_AREAS[0]
+    if args.about:
+        info = about_info()
+        print("⭐ About %s %s (build %s)" % (info["app"],
+              info["version"], info["build"]))
+        print("In the app: Help → ⭐ About, with 📋 Copy system info "
+              "(no passwords, tokens or secrets).")
+        print(info["credit"])
+        print("GitHub: %s (org %s)" % (info["repo_url"], info["org_url"]))
+        print("Releases/updates: %s" % info["releases_url"])
+        print("Changelog: %s" % info["changelog_url"])
+        print("Report an issue: %s" % info["issues_url"])
+        print("Licence: MIT. Copyright contact: " + CONTACT)
+        return
     init_db()
     ensure_download_worker()
     server = ThreadingHTTPServer((args.host, args.port), Handler)

@@ -297,3 +297,18 @@ screen you are watching, and the app says so instead of pretending.
 
 
 **Speakers on another subnet?** In KirraCast, **Scan extra subnets (optional)**: leave blank for this network only. Example for second network: `192.168.22.0/24` — tap **Save**, then **Scan now**, and every address there is checked every address in them directly (progress and cancel shown), merged with the default results. Private home-network ranges only, up to 4,096 addresses; the server must be able to route to those subnets.
+
+## Help → About
+
+Open **Help** in the app and scroll to **⭐ About** — there is no
+separate About tab. It shows the version and build (0.7.7, build
+0.7.7+20261230), links to the GitHub repository and the KirraSyncAU
+organisation, releases/updates, the changelog and issue reporting, the
+credit (concept, idea, product vision and project management — Rasel
+Mahmud, founder; developers Ashi and Arizrah), the MIT licence and the
+contact KirraSyncAU@gmail.com. **📋 Copy system info** copies
+app/version/build/browser details only — no passwords, tokens or
+secrets — ready to paste into an issue report. The small version number
+in the header and footer opens Help → About too. In a standalone
+KirraPlay, KirraMedia or KirraCast install, About names that app and
+its own repository.

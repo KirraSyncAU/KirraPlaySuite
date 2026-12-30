@@ -14,8 +14,13 @@ at http://127.0.0.1:14099/xml/device_description.xml
 
 Concept, idea, product vision and project management — Rasel Mahmud
 (founder, KirraSyncAU). Developers: Ashi and Arizrah. MIT licence.
+Copyright contact: KirraSyncAU@gmail.com
+Help -> About: python3 tools/mock_renderer.py --about
 """
 import argparse, json, re, threading, urllib.parse
+
+VERSION = "0.7.7"
+BUILD = "0.7.7+20261230"
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 STATE = {"uri": "", "title": "", "artist": "", "album": "", "art": "",
@@ -252,7 +257,24 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=14099)
     ap.add_argument("--name", default="Kitchen Speaker")
     ap.add_argument("--kind", choices=["speaker", "tv"], default="speaker")
+    ap.add_argument("--about", action="store_true",
+                    help="print Help -> About details and exit")
     a = ap.parse_args()
+    if a.about:
+        print("KirraCast mock renderer %s (build %s)" % (VERSION, BUILD))
+        print("Concept, idea, product vision and project management "
+              "— Rasel Mahmud (founder, KirraSyncAU). "
+              "Developers: Ashi and Arizrah.")
+        print("GitHub: https://github.com/KirraSyncAU/KirraCast "
+              "(org https://github.com/KirraSyncAU)")
+        print("Releases/updates: "
+              "https://github.com/KirraSyncAU/KirraCast/releases")
+        print("Changelog: https://github.com/KirraSyncAU/KirraCast/"
+              "blob/main/CHANGELOG.md")
+        print("Report an issue: "
+              "https://github.com/KirraSyncAU/KirraCast/issues")
+        print("Licence: MIT. Copyright contact: KirraSyncAU@gmail.com")
+        raise SystemExit(0)
     NAME = a.name
     KIND = a.kind
     print("Mock renderer '%s' on http://127.0.0.1:%d/xml/device_description.xml"

@@ -11,7 +11,7 @@ KirraPlay Suite is three apps in one bundle, made to work together:
 - **KirraCast** — discover and cast. Find network speakers and TVs on your
   home network and send music to them.
 
-Version **0.7.0** (Phase 2 complete, plus YouTube watch & download). It runs on a Linux computer, a NAS, or a small
+Version **0.7.7** (build 0.7.7+20261230). It runs on a Linux computer, a NAS, or a small
 home server. Everything stays on your own machine and your own network.
 Online metadata lookup is **off by default** — nothing about your library is
 sent anywhere unless you turn that on yourself.
@@ -222,6 +222,19 @@ Store, with a choice of native or Docker install and optional KirraNAS SSO.
 The integration details are in
 [docs/KIRRANAS-BUNDLE.md](docs/KIRRANAS-BUNDLE.md) and
 `kirranas-bundle.json`. It is never installed by default — you choose it.
+
+## Help → About
+
+In the app, **Help → ⭐ About** (no separate About tab) shows the version
+and build, links to this repo, the
+[KirraSyncAU organisation](https://github.com/KirraSyncAU),
+[releases/updates](https://github.com/KirraSyncAU/KirraPlaySuite/releases),
+the [changelog](CHANGELOG.md) and
+[issue reporting](https://github.com/KirraSyncAU/KirraPlaySuite/issues),
+plus **📋 Copy system info** (app/version/build/browser only — no
+passwords, tokens or secrets). The small version in the header/footer
+opens it. Standalone KirraPlay/KirraMedia/KirraCast modes name their own
+app and repo there. From a terminal: `python3 app.py --about`.
 
 ## Credit
 

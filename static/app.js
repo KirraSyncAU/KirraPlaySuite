@@ -163,7 +163,7 @@ function setArea(area) {
 document.querySelectorAll('[data-area]').forEach(function (btn) {
   btn.addEventListener('click', function () { setArea(btn.getAttribute('data-area')); });
 });
-$('brandLink').addEventListener('click', function (e) { e.preventDefault(); if (state.user) setArea(defaultArea()); });
+$('brandLink').addEventListener('click', function (e) { e.preventDefault(); if (state.user) setArea(defaultArea()); else showLogin(); });
 /* Standalone modes: server reports mode/areas/default_area in status.
    Single-app installs open on their app and hide the other apps' nav
    (Help always stays). Suite mode shows everything. */
@@ -254,12 +254,101 @@ function enterApp() {
   setArea(defaultArea());
   ytInit();
 }
+/* Help -> About standard (Rasel, 30 Dec 2026): no separate About tab;
+   About lives inside Help, mode-aware (standalone play/media/cast name
+   their own app + repo). Small version in header/footer opens it. */
+var ABOUT_FALLBACK = {
+  suite: { app: 'KirraPlay Suite', repo: 'KirraPlaySuite' },
+  play: { app: 'KirraPlay', repo: 'KirraPlay' },
+  media: { app: 'KirraMedia', repo: 'KirraMedia' },
+  cast: { app: 'KirraCast', repo: 'KirraCast' }
+};
+function aboutInfo() {
+  var s = state.status || {};
+  var a = s.about || {};
+  var fb = ABOUT_FALLBACK[s.mode || 'suite'] || ABOUT_FALLBACK.suite;
+  var repo = a.repo || fb.repo;
+  var base = a.repo_url || ('https://github.com/KirraSyncAU/' + repo);
+  return {
+    app: a.app || s.app || fb.app, version: a.version || s.version || '0.7.7',
+    build: a.build || s.build || '0.7.7+20261230', mode: a.mode || s.mode || 'suite',
+    repo: repo, repo_url: base, org_url: a.org_url || 'https://github.com/KirraSyncAU',
+    releases_url: a.releases_url || (base + '/releases'),
+    changelog_url: a.changelog_url || (base + '/blob/main/CHANGELOG.md'),
+    issues_url: a.issues_url || (base + '/issues')
+  };
+}
+function updateAbout() {
+  var a = aboutInfo();
+  var chip = $('versionChip'); if (chip) chip.textContent = 'v' + a.version;
+  var foot = $('footerVersion');
+  if (foot) foot.textContent = a.app + ' v' + a.version + ' \u00b7 KirraSyncAU';
+  ['aboutAppName', 'aboutAppName2'].forEach(function (id) {
+    var el = $(id); if (el) el.textContent = a.app;
+  });
+  var v = $('aboutVersion'); if (v) v.textContent = a.version;
+  var b = $('aboutBuild'); if (b) b.textContent = a.build;
+  var links = { aboutRepoLink: a.repo_url, aboutReleasesLink: a.releases_url,
+                aboutChangelogLink: a.changelog_url, aboutIssuesLink: a.issues_url };
+  Object.keys(links).forEach(function (id) {
+    var el = $(id); if (el) el.href = links[id];
+  });
+}
+function openAbout() {
+  if (state.user) { setArea('help'); }
+  else {
+    /* Help/About is not sensitive: readable before sign-in too.
+       Brand link returns to the sign-in screen. */
+    showOnly('appView');
+    ['play', 'media', 'cast', 'help'].forEach(function (x) {
+      $('area-' + x).hidden = x !== 'help';
+    });
+    closeSideNav();
+  }
+  updateAbout();
+  var el = $('about');
+  if (el && el.scrollIntoView) el.scrollIntoView();
+}
+function copySystemInfo() {
+  var a = aboutInfo();
+  var s = state.status || {};
+  /* No passwords, tokens, usernames or secrets — safe to paste in an issue. */
+  var lines = [
+    a.app + ' ' + a.version + ' (build ' + a.build + ', mode ' + a.mode + ')',
+    'GitHub: ' + a.repo_url,
+    'Browser: ' + (navigator.userAgent || 'unknown'),
+    'Platform: ' + (navigator.platform || 'unknown') +
+      ' \u00b7 Language: ' + (navigator.language || 'unknown'),
+    'Theme: ' + (document.documentElement.getAttribute('data-theme') || 'dark'),
+    'FFmpeg on server: ' + (s.ffmpeg ? 'yes' : 'no'),
+    'Online metadata: off (by design)'
+  ];
+  var text = lines.join('\n');
+  var box = $('sysInfoBox');
+  function showBox() {
+    if (box) { box.hidden = false; box.value = text; box.select(); }
+    toast('System info shown below — copy it (no secrets included).');
+  }
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(function () {
+      toast('System info copied — no passwords or tokens included.');
+    }).catch(showBox);
+  } else { showBox(); }
+}
+['versionChip', 'footerVersion'].forEach(function (id) {
+  var el = $(id); if (el) el.addEventListener('click', openAbout);
+});
+var copyBtn = $('copySysInfoBtn');
+if (copyBtn) copyBtn.addEventListener('click', copySystemInfo);
 function updateHelpStatus() {
   var s = state.status || {};
   $('ffmpegStatus').textContent = s.ffmpeg
     ? 'Audio conversion (FFmpeg) is available on this server, so formats a speaker cannot play can be converted for it.'
     : 'Audio conversion (FFmpeg) was not found on this server, so a speaker that cannot play a file format may refuse it. Installing FFmpeg on the server enables conversion.';
-  $('versionStatus').textContent = s.version ? ('KirraPlay Suite version ' + s.version + '.') : '';
+  var a = aboutInfo();
+  $('versionStatus').textContent = a.app + ' version ' + a.version +
+    ' (build ' + a.build + '). See Help \u2192 About below.';
+  updateAbout();
 }
 function boot() {
   api('/api/status').then(function (status) {
