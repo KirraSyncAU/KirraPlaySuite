@@ -270,8 +270,8 @@ function aboutInfo() {
   var repo = a.repo || fb.repo;
   var base = a.repo_url || ('https://github.com/KirraSyncAU/' + repo);
   return {
-    app: a.app || s.app || fb.app, version: a.version || s.version || '0.7.7',
-    build: a.build || s.build || '0.7.7+20261230', mode: a.mode || s.mode || 'suite',
+    app: a.app || s.app || fb.app, version: a.version || s.version || '0.7.9',
+    build: a.build || s.build || '0.7.9+20261231', mode: a.mode || s.mode || 'suite',
     repo: repo, repo_url: base, org_url: a.org_url || 'https://github.com/KirraSyncAU',
     releases_url: a.releases_url || (base + '/releases'),
     changelog_url: a.changelog_url || (base + '/blob/main/CHANGELOG.md'),
@@ -996,9 +996,9 @@ function editLibrary(id) {
 }
 function removeLibrary(btn) {
   var name = btn.getAttribute('data-lib-name');
-  if (!window.confirm('Remove library “' + name + '” from KirraMedia?\n\n' +
+  kirraConfirm('Remove library “' + name + '” from KirraMedia?\n\n' +
       'Your files will NOT be deleted. Only this library entry and its ' +
-      'indexed tracks, favourites and resume points are removed.')) return;
+      'indexed tracks, favourites and resume points are removed.').then(function (ok) { if (!ok) return;
   var done = busy(btn, 'Removing…');
   api('/api/libraries/' + encodeURIComponent(btn.getAttribute('data-lib-delete')),
       { method: 'DELETE' })
@@ -1009,6 +1009,7 @@ function removeLibrary(btn) {
     })
     .catch(function (err) { toast(err.message, true); })
     .then(done);
+  });
 }
 document.addEventListener('click', function (e) {
   if (!e.target.closest) return;
@@ -1322,10 +1323,12 @@ $('castPlaylistBtn').addEventListener('click', function () {
 });
 $('deletePlaylistBtn').addEventListener('click', function () {
   var p = state.openPlaylist;
-  if (!p || !window.confirm('Delete playlist “' + p.name + '”? Your music files are not deleted.')) return;
+  if (!p) return;
+  kirraConfirm('Delete playlist “' + p.name + '”? Your music files are not deleted.').then(function (ok) { if (!ok) return;
   api('/api/playlists/' + encodeURIComponent(p.id), { method: 'DELETE' })
     .then(function () { state.openPlaylist = null; renderPlaylistDetail(); loadPlaylists(); toast('Playlist deleted.'); })
     .catch(function (err) { toast(err.message, true); });
+  });
 });
 $('closePlaylistBtn').addEventListener('click', function () {
   state.openPlaylist = null;
@@ -2104,8 +2107,8 @@ $('roomsList').addEventListener('click', function (e) {
   if (createRoom) {
     state.openMenu = null;
     var devId = createRoom.getAttribute('data-device-create-room');
-    var roomName = window.prompt('New room name',
-      (createRoom.getAttribute('data-room-name') || 'My') + ' room');
+    kirraPrompt('New room name',
+      (createRoom.getAttribute('data-room-name') || 'My') + ' room').then(function (roomName) {
     if (roomName && roomName.trim()) {
       api('/api/cast/kirra-rooms', { method: 'POST', body: { name: roomName.trim() } })
         .then(function (data) {
@@ -2116,6 +2119,7 @@ $('roomsList').addEventListener('click', function (e) {
           loadRooms(true);
         }).catch(function (err) { toast(err.message, true); });
     }
+    });
     return;
   }
   var volBtn = e.target.closest('[data-device-volume]');
@@ -2154,15 +2158,15 @@ $('roomsList').addEventListener('click', function (e) {
   }
   var forget = e.target.closest('[data-room-forget]');
   if (forget) {
-    if (window.confirm('Forget “' + forget.getAttribute('data-room-name') +
-        '”? It will be removed from KirraCast and your rooms. The device itself is not touched and can be discovered again.')) {
-      castAction(forget.getAttribute('data-room-forget'), 'forget', {}, 'Device forgotten.');
-    }
+    kirraConfirm('Forget “' + forget.getAttribute('data-room-name') +
+        '”? It will be removed from KirraCast and your rooms. The device itself is not touched and can be discovered again.').then(function (ok) {
+      if (ok) castAction(forget.getAttribute('data-room-forget'), 'forget', {}, 'Device forgotten.');
+    });
     return;
   }
   var ren = e.target.closest('[data-room-rename]');
   if (ren) {
-    var newName = window.prompt('Speaker / room name', ren.getAttribute('data-room-name') || '');
+    kirraPrompt('Speaker / room name', ren.getAttribute('data-room-name') || '').then(function (newName) {
     if (newName && newName.trim()) {
       api('/api/cast/rooms/' + encodeURIComponent(ren.getAttribute('data-room-rename')) + '/rename',
         { method: 'POST', body: { name: newName.trim() } })
@@ -2171,6 +2175,7 @@ $('roomsList').addEventListener('click', function (e) {
           loadRooms(true);
         }).catch(function (err) { toast(err.message, true); });
     }
+    });
     return;
   }
   var mute = e.target.closest('[data-room-mute]');
@@ -2318,14 +2323,15 @@ if (krList) {
     if (ung) { kirraRoomAction(ung.getAttribute('data-kroom-ungroup'), 'ungroup', {}, 'Speakers ungrouped.'); return; }
     var ren = e.target.closest('[data-kroom-rename]');
     if (ren) {
-      var name = window.prompt('Room name', ren.getAttribute('data-kroom-name') || '');
-      if (name && name.trim()) kirraRoomAction(ren.getAttribute('data-kroom-rename'), 'rename', { name: name.trim() }, 'Room renamed.');
+      kirraPrompt('Room name', ren.getAttribute('data-kroom-name') || '').then(function (name) {
+        if (name && name.trim()) kirraRoomAction(ren.getAttribute('data-kroom-rename'), 'rename', { name: name.trim() }, 'Room renamed.');
+      });
       return;
     }
     var del = e.target.closest('[data-kroom-delete]');
-    if (del && window.confirm('Delete this room? The speakers themselves are not touched.')) {
-      kirraRoomAction(del.getAttribute('data-kroom-delete'), 'delete', {}, 'Room deleted.');
-    }
+    if (del) kirraConfirm('Delete this room? The speakers themselves are not touched.').then(function (ok) {
+      if (ok) kirraRoomAction(del.getAttribute('data-kroom-delete'), 'delete', {}, 'Room deleted.');
+    });
   });
   var krVolTimers = {};
   krList.addEventListener('input', function (e) {

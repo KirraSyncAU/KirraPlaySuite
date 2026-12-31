@@ -29,7 +29,7 @@ def read(*parts):
 NEEDLES = ("⭐ About", "Rasel Mahmud", "Ashi", "Arizrah", "MIT",
            "KirraSyncAU@gmail.com", "Copy system info",
            "github.com/KirraSyncAU", "/releases", "CHANGELOG",
-           "/issues", "0.7.7", "0.7.7+20261230")
+           "/issues", "0.7.9", "0.7.9+20261231")
 
 
 class HelpAboutTest(unittest.TestCase):
@@ -71,7 +71,7 @@ class HelpAboutTest(unittest.TestCase):
                 capture_output=True, text=True, timeout=30,
                 env=dict(os.environ, KIRRAPLAY_MODE="media"))
             self.assertEqual(out.returncode, 0, out.stderr)
-            self.assertIn("KirraMedia 0.7.7 (build 0.7.7+20261230)",
+            self.assertIn("KirraMedia 0.7.9 (build 0.7.9+20261231)",
                           out.stdout)
             self.assertIn("github.com/KirraSyncAU/KirraMedia", out.stdout)
 

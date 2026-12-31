@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
-- Product-name audit: media-client API compatibility is now described in plain Kirra terms (docs/MEDIA-CLIENT-API.md, with the API origin credited plainly there); no other product's name is used as branding, comparison or style.
+## 0.7.9 — 31 Dec 2026
+- HTTPS/Gatekeeper loading + YouTube download batch fix: public base now trusts X-Forwarded-Host/Proto from the KirraNAS HTTPS proxy (was building http://127.0.0.1:8772 redirect/stream URLs, SSO loop); session + OIDC-state cookies use SameSite=None; Secure behind forwarded HTTPS so the Gatekeeper iframe keeps the session (direct LAN HTTP keeps Lax); yt-dlp JS runtime finder now also checks the data-folder tools and system deno/node locations (PATH-only missed the bundle deno, fetch/download failed 'format not available' on hub12), status reports the JS runtime, downloader install uses yt-dlp[default]. Shell v20. Embedded KirraNAS bundle synced to 0.7.9 (was stale 0.7.7).
+
+## 0.7.8 — 31 Dec 2026
+- Login SOP standard applied (Rasel approved): password eye + strength on every password field, Essential Eight recommendation, fixed Good/Caution/Bad/Info status colours, Forgot password help, Continue with KirraNAS (SSO) hint, theme selector, favicon, confirm password on setup, in-app modal + recovery-codes copy/download/print. No browser alert/confirm/prompt popups.
+
 
 ## 0.7.7
 - Help → About standard (Rasel, 30 Dec 2026; build 0.7.7+20261230, shell v19): About inside Help (no separate tab) with version/build, mode-aware GitHub repo + KirraSyncAU org, releases/updates, changelog, issue link, credit (founder/concept/project management Rasel Mahmud; developers Ashi + Arizrah), MIT, KirraSyncAU@gmail.com, 📋 Copy system info (no secrets); small header/footer version click opens Help → About. `app.py --about` and mock renderer `--about` print the same. Synced to KirraPlay/KirraMedia/KirraCast repos.
@@ -65,14 +69,15 @@
   will use for challenge checks; KirraNAS bundle installs
   yt-dlp + deno/node + ffmpeg (Docker and native).
 
-## 0.7.0 — Media-client API layer for KirraMedia
+## 0.7.0 — Jellyfin-compatible API layer for KirraMedia
 
-- Media-client apps that speak the common media-client API can sign
-  in with KirraPlay accounts, browse libraries/movies/episodes/music,
+- Media-client apps that speak the Jellyfin client API can sign in
+  with KirraPlay accounts, browse libraries/movies/episodes/music,
   search, view artwork, direct-play with Range seeking, and sync
-  resume/favourites/watched with the web app. Honest limits in
-  docs/MEDIA-CLIENT-API.md (direct play only, no transcoding
-  profiles/Live TV/plugins, not yet tested against real client apps).
+  resume/favourites/watched with the web app. Reference only, no
+  branding/fork; honest limits in docs/JELLYFIN-COMPAT.md (direct
+  play only, no transcoding profiles/Live TV/plugins, not yet
+  tested against real client apps).
 
 ## 0.6.1 — YouTube playback/download fixes, Add library
 
